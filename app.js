@@ -2,9 +2,11 @@
    Keys: BYOK only, localStorage, never sent anywhere except the provider
    the user chose. No key is needed to see a route. */
 import { route, routeModel, MODELS, getModel, estimateCost, estimateLatency, swipeDirection } from './router.js';
+import { WORKFLOW_TEMPLATES, getTemplate, buildCustomChain, previewWorkflow, runWorkflow, exportLogJSON } from './orchestrate.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const HEALTH_URL = '/api/health';
 const HEALTH_TTL = 5 * 60 * 1000;
@@ -35,6 +37,7 @@ const state = {
   override: null, // model id chosen by the user
   step: 1,
 };
+let mode = 'route'; // 'route' = 3-step single route, 'workflows' = orchestration
 
 // ---------- storage helpers ----------
 function loadJSON(key, fallback) {
@@ -111,6 +114,7 @@ document.addEventListener('pointerup', (e) => {
   const dir = swipeDirection(e.clientX - drag.x, e.clientY - drag.y);
   drag = null;
   if (dir === 0) return;
+  if (mode !== 'route') return; // swipe navigates the 3 steps only, not Workflows
   const next = state.step + (dir === -1 ? 1 : -1);
   if (next >= 1 && next <= 3) gotoStep(next);
 });
@@ -133,6 +137,15 @@ $$('#prefer-row .chip').forEach((c) => c.addEventListener('click', () => {
   state.prefer = c.dataset.prefer;
 }));
 $('#f-allow-paid').addEventListener('change', (e) => { state.allowPaid = e.target.checked; });
+// The voice-job picker was dead in v1 (STT worked, TTS unreachable):
+// nothing ever read its value, so state.voiceNeed stayed 'stt' and the
+// route never reached a TTS model. Now the picker drives the route —
+// choosing TTS routes to Google Cloud TTS (cheap path) with Orpheus as
+// the alternate, and the Run step offers it via callVoice().
+$('#f-voice-need').addEventListener('change', (e) => {
+  state.voiceNeed = e.target.value;
+  if (state.step === 2) renderRoute();
+});
 $('#btn-sample').addEventListener('click', () => { $('#sample-text').classList.remove('hidden'); });
 
 // ---------- step 2: route ----------
@@ -247,15 +260,12 @@ function renderHistory() {
     : '<p class="muted small">No runs yet. Routes you run show up here with cost and latency.</p>';
 }
 $('#btn-clear-history').addEventListener('click', () => { saveJSON(LS_HISTORY, []); renderHistory(); });
-// Start over restores the exact fresh-load state: the Chat chip selected
-// (the HTML default), the original sample prompt, Step 1, no override,
-// prefer Best, paid opt-in off. Fresh load boots with state.type
-// 'translate' — the sample prompt IS a translate prompt, and the sample
-// strip's "tap Next" flow routes translate → Groq — so the reset keeps
-// state.type 'translate' too: after Start over, tapping Next gives the
-// same route a fresh load gives. (The Chat chip vs translate state
-// mismatch is a v1 quirk, faithfully reproduced here, not papered over:
-// fixing the boot chip to Translate is a separate one-line decision.)
+// Start over restores the exact fresh-load state: the Translate chip
+// selected (the HTML default since the Dec 5 boot-chip fix — chip and
+// boot state agree: state.type is 'translate' and the sample prompt IS
+// a translate prompt), the original sample prompt, Step 1, no override,
+// prefer Best, paid opt-in off. After Start over, tapping Next gives
+// the same route a fresh load gives (translate → Groq gpt-oss-120b).
 function resetToInitial() {
   state.type = 'translate';
   state.prompt = INITIAL_PROMPT;
@@ -269,7 +279,7 @@ function resetToInitial() {
   $('#f-lang').value = 'Spanish';
   $('#f-voice-need').value = 'stt';
   $('#f-allow-paid').checked = false;
-  $$('#type-row .chip').forEach((x) => x.classList.toggle('selected', x.dataset.type === 'chat'));
+  $$('#type-row .chip').forEach((x) => x.classList.toggle('selected', x.dataset.type === 'translate'));
   $$('#prefer-row .chip').forEach((x) => x.classList.toggle('selected', x.dataset.prefer === 'best'));
   $('#lang-row').classList.remove('hidden');
   $('#voice-row').classList.add('hidden');
@@ -476,8 +486,214 @@ $('#btn-health').addEventListener('click', async () => {
   await refreshHealth();
 });
 
+// ---------- workflows mode ----------
+// Orchestration is opt-in and touches nothing in the 3-step flow:
+// each workflow step is routed independently through route(), previewed
+// before the run, then executed simulated (no key) or for real (BYOK).
+const wfState = { templateId: 'translate-doc', customSteps: [], lastLog: null, running: false };
+
+function setMode(m) {
+  mode = m;
+  $('#mode-route').classList.toggle('selected', m === 'route');
+  $('#mode-workflows').classList.toggle('selected', m === 'workflows');
+  $('#steps').classList.toggle('hidden', m !== 'route');
+  $('.stepper').classList.toggle('hidden', m !== 'route');
+  $('#workflows').classList.toggle('hidden', m !== 'workflows');
+  window.scrollTo({ top: 0 });
+  if (m === 'workflows') renderWorkflowPreview();
+}
+$('#mode-route').addEventListener('click', () => setMode('route'));
+$('#mode-workflows').addEventListener('click', () => setMode('workflows'));
+
+function currentWorkflowDef() {
+  if (wfState.templateId === 'custom') {
+    return buildCustomChain(wfState.customSteps, { targetLanguage: $('#wf-lang').value });
+  }
+  return getTemplate(wfState.templateId);
+}
+function workflowOpts() {
+  return {
+    input: $('#wf-input').value.trim() || undefined,
+    health: state.health, allowPaid: state.allowPaid, prefer: state.prefer,
+    targetLanguage: $('#wf-lang').value,
+  };
+}
+function selectWorkflow(id) {
+  wfState.templateId = id;
+  renderWorkflowTemplates();
+  const def = currentWorkflowDef();
+  $('#wf-input').value = def.inputDefault || '';
+  renderWorkflowPreview();
+}
+function renderWorkflowTemplates() {
+  $('#wf-templates').innerHTML = WORKFLOW_TEMPLATES.map((t) =>
+    `<button class="chip${t.id === wfState.templateId ? ' selected' : ''}" data-wf="${t.id}">${esc(t.name)}</button>`).join('');
+  $$('#wf-templates .chip').forEach((c) => c.addEventListener('click', () => selectWorkflow(c.dataset.wf)));
+}
+function wfStepRow(s) {
+  if (s.mode === 'branch') {
+    return `<div class="wf-step"><div class="wf-step-head"><b>${esc(s.label)}</b><span class="wf-badge">branch</span></div><div class="wf-step-meta">${esc(s.note)}</div></div>`;
+  }
+  if (s.mode === 'parallel') {
+    const legs = s.legs.map((l) => {
+      const lm = l.model ? getModel(l.model) : null;
+      return `<div class="wf-step-meta">• ${esc(l.label)} → <b>${lm ? esc(lm.label) : 'No route'}</b> — ${esc(l.costEstimate.note)}</div>`;
+    }).join('');
+    return `<div class="wf-step"><div class="wf-step-head"><b>${esc(s.label)}</b><span class="wf-badge">parallel ×${s.legs.length}</span></div>${legs}<div class="wf-step-why">${esc(s.note)}</div></div>`;
+  }
+  const m = s.model ? getModel(s.model) : null;
+  return `<div class="wf-step"><div class="wf-step-head"><b>${esc(s.label)}</b><span class="wf-step-model">${m ? esc(m.label) : 'No route'}</span></div><div class="wf-step-meta">${esc(s.type)} · ${esc(s.costEstimate.note)} · ${esc(s.latencyEstimate.note)} · quality ${esc(s.qualityTier)}</div><div class="wf-step-why">${esc(s.reasons?.quality || '')}</div></div>`;
+}
+function renderWorkflowPreview() {
+  const def = currentWorkflowDef();
+  $('#wf-blurb').textContent = def.blurb;
+  $('#wf-input-label').textContent = def.inputLabel || 'Input';
+  $('#wf-input').placeholder = def.inputPlaceholder || '';
+  const hasTranslate = def.steps.some((s) => s.type === 'translate'
+    || (s.mode === 'parallel' && (s.legs || []).some((l) => l.type === 'translate')));
+  $('#wf-lang-row').classList.toggle('hidden', !hasTranslate);
+  const preview = previewWorkflow(def, workflowOpts());
+  $('#wf-steps').innerHTML = preview.steps.length ? preview.steps.map(wfStepRow).join('')
+    : '<p class="muted small">No steps yet — add steps in the custom chain below, then tap "Use this chain".</p>';
+}
+$('#wf-input').addEventListener('change', () => { if (mode === 'workflows') renderWorkflowPreview(); });
+$('#wf-lang').addEventListener('change', () => { if (mode === 'workflows') renderWorkflowPreview(); });
+
+// Real execution for a workflow step: the same BYOK paths as the
+// single-route Run step. STT cannot run here — it needs a live mic
+// recording, which belongs to the Single-route Run step; the error says
+// so plainly and the workflow stops at that step instead of failing
+// silently or burning the rest of the chain.
+async function workflowRealExecutor({ model, task }) {
+  const key = getKey(model.provider);
+  if (!key) throw new Error(`No key stored for ${model.provider} — add one in Keys.`);
+  if (model.voiceKind === 'stt') throw new Error('Speech-to-text needs a live mic recording — run STT from Single route → Run instead.');
+  return model.voiceKind ? await callVoice(model, task, key) : await callModel(model, task, key);
+}
+function defHasStt(def) {
+  return (def.steps || []).some((s) => (s.type === 'voice' && (s.needs || 'stt') === 'stt')
+    || (s.mode === 'parallel' && (s.legs || []).some((l) => l.type === 'voice' && (l.needs || 'stt') === 'stt')));
+}
+
+async function runWorkflowUI(real) {
+  if (wfState.running) return;
+  const def = currentWorkflowDef();
+  const input = $('#wf-input').value.trim();
+  if (!input) { $('#wf-status').textContent = 'Add some input first — the first step needs something to work on.'; return; }
+  if (real) {
+    if (!Object.keys(getKeys()).length) { $('#wf-status').textContent = 'No keys stored — add one in Keys first, or run a simulation.'; return; }
+    if (defHasStt(def)) $('#wf-status').textContent = 'Note: this chain has a speech-to-text step — workflows cannot record a mic, so a real run will stop there. Record STT from Single route → Run instead.';
+  }
+  wfState.running = true;
+  $('#wf-status').textContent = real ? 'Running for real…' : 'Running (simulated)…';
+  $('#wf-results').innerHTML = '';
+  $('#wf-totals').classList.add('hidden');
+  const log = await runWorkflow(def, {
+    input, health: state.health, allowPaid: state.allowPaid, prefer: state.prefer,
+    targetLanguage: $('#wf-lang').value, simulate: !real,
+    executor: real ? workflowRealExecutor : undefined,
+    onStep: (rec) => { $('#wf-status').textContent = `${real ? 'Running for real' : 'Running (simulated)'} — ${rec.label}: ${rec.status}…`; },
+  });
+  wfState.running = false;
+  wfState.lastLog = log;
+  renderWorkflowResults(log);
+  $('#wf-status').textContent = log.status === 'completed'
+    ? `${real ? 'Done — real run' : 'Done — simulated run'}: ${log.totals.stepsRun} steps, $${log.totals.costUsd.toFixed(5)}, ${log.totals.latencyMs}ms.`
+    : `Stopped: ${(log.steps.find((s) => s.status === 'failed') || {}).note || 'a step failed'}`;
+}
+$('#btn-wf-run-sim').addEventListener('click', () => runWorkflowUI(false));
+$('#btn-wf-run-real').addEventListener('click', () => runWorkflowUI(true));
+
+function renderWorkflowResults(log) {
+  $('#wf-results').innerHTML = log.steps.map((s) => {
+    const badge = s.status === 'completed'
+      ? (log.simulated ? '<span class="wf-badge sim">simulated</span>' : '<span class="wf-badge">real</span>')
+      : s.status === 'skipped' ? '<span class="wf-badge skip">skipped</span>'
+      : s.status === 'branched' ? '<span class="wf-badge">branch</span>'
+      : '<span class="wf-badge fail">failed</span>';
+    const head = `<div class="wf-step-head"><b>${esc(s.label)}</b><span>${badge}</span></div>`;
+    let meta = '';
+    if (s.model) {
+      const m = getModel(s.model);
+      meta = `<div class="wf-step-meta">${m ? esc(m.label) : esc(s.model)}${s.provider ? ` (${esc(s.provider)})` : ''} · $${Number(s.costUsd || 0).toFixed(5)} · ${s.latencyMs || 0}ms</div>`;
+    }
+    if (s.mode === 'parallel' && s.legs) {
+      meta += s.legs.map((l) => `<div class="wf-step-meta">• ${esc(l.label)} → ${l.model ? esc(getModel(l.model).label) : 'no model'} — ${l.status} · $${Number(l.costUsd || 0).toFixed(5)} · ${l.latencyMs || 0}ms</div>`).join('');
+    }
+    if (s.fallback?.note) meta += `<div class="wf-step-why">${esc(s.fallback.note)}</div>`;
+    if (s.note) meta += `<div class="wf-step-why">${esc(s.note)}</div>`;
+    let out = '';
+    if (s.output) {
+      out = `<div class="wf-step-out">${s.dataUrl ? `<img src="${esc(s.dataUrl)}" alt="Generated image">` : ''}${s.audioUrl ? `<audio controls src="${esc(s.audioUrl)}"></audio>` : ''}${esc(s.output)}</div>`;
+    }
+    return `<div class="wf-step${s.status === 'failed' ? ' failed' : ''}${s.status === 'skipped' ? ' skipped' : ''}">${head}${meta}${out}</div>`;
+  }).join('');
+  const t = $('#wf-totals');
+  t.classList.remove('hidden');
+  t.innerHTML = `<span>Total cost: <b>$${log.totals.costUsd.toFixed(5)}</b></span><span>Total latency: <b>${log.totals.latencyMs}ms</b></span><span>Steps: <b>${log.totals.stepsRun} run, ${log.totals.stepsSkipped} skipped</b></span><span>Fallbacks: <b>${log.totals.fallbacks}</b></span><span>${log.simulated ? 'Simulated' : 'Real (BYOK)'}</span>`;
+  const pre = $('#wf-log');
+  pre.classList.remove('hidden');
+  pre.textContent = exportLogJSON(log);
+  $('#btn-wf-export').disabled = false;
+  $('#btn-wf-copy').disabled = false;
+}
+$('#btn-wf-export').addEventListener('click', () => {
+  if (!wfState.lastLog) return;
+  const blob = new Blob([exportLogJSON(wfState.lastLog)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `workflow-log-${wfState.lastLog.id}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+$('#btn-wf-copy').addEventListener('click', async () => {
+  if (!wfState.lastLog) return;
+  const text = exportLogJSON(wfState.lastLog);
+  try {
+    await navigator.clipboard.writeText(text);
+    $('#wf-status').textContent = 'Run log copied.';
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    $('#wf-status').textContent = 'Run log copied.';
+  }
+});
+
+// ---------- custom chain builder ----------
+function renderCustomSteps() {
+  $('#wf-custom-steps').innerHTML = wfState.customSteps.length ? wfState.customSteps.map((s, i) =>
+    `<div class="wf-step"><div class="wf-custom-row"><span><b>${i + 1}. ${esc(s.label)}</b> <span class="muted small">${esc(s.type)}${s.type === 'voice' ? ' · ' + (s.needs || 'stt') : ''}${s.type === 'translate' ? ' · ' + esc(s.targetLanguage || 'Spanish') : ''}</span></span><button class="btn mini" data-remove-step="${i}">Remove</button></div></div>`).join('')
+    : '<p class="muted small">No steps yet — add one above.</p>';
+  $$('#wf-custom-steps [data-remove-step]').forEach((b) => b.addEventListener('click', () => {
+    wfState.customSteps.splice(Number(b.dataset.removeStep), 1);
+    renderCustomSteps();
+    if (wfState.templateId === 'custom') renderWorkflowPreview();
+  }));
+  $('#btn-wf-use-custom').disabled = wfState.customSteps.length === 0;
+}
+$('#wf-add-type').addEventListener('change', (e) => {
+  $('#wf-add-need').classList.toggle('hidden', e.target.value !== 'voice');
+});
+$('#btn-wf-add-step').addEventListener('click', () => {
+  const type = $('#wf-add-type').value;
+  const step = { type, label: `${type[0].toUpperCase()}${type.slice(1)}` };
+  if (type === 'voice') step.needs = $('#wf-add-need').value;
+  if (type === 'translate') step.targetLanguage = $('#wf-lang').value;
+  wfState.customSteps.push(step);
+  renderCustomSteps();
+});
+$('#btn-wf-use-custom').addEventListener('click', () => selectWorkflow('custom'));
+
 // ---------- boot ----------
 $('#f-prompt').value = INITIAL_PROMPT;
 state.prompt = INITIAL_PROMPT;
 refreshHealth();
 renderHistory();
+renderWorkflowTemplates();
+renderCustomSteps();

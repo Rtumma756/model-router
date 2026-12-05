@@ -1,7 +1,9 @@
 /* Model Router node regression — pure-logic checks on router.js.
    Run: node tests/regression.mjs  (exit 0 = green) */
 import R from '../router.js';
+import O from '../orchestrate.js';
 const { route, routeModel, score, MODELS, PRICING, getModel, estimateCost, estimateLatency, estimateTokens, swipeDirection, isDragEndClick } = R;
+const { WORKFLOW_TEMPLATES, getTemplate, buildCustomChain, previewWorkflow, runWorkflow, workflowTotals, exportLogJSON, formatLogText } = O;
 
 let failures = 0, count = 0;
 function check(name, ok, extra = '') {
@@ -174,6 +176,112 @@ check('swipeDirection ignores short drags', swipeDirection(40, 0) === 0);
 check('swipeDirection ignores mostly-vertical drags', swipeDirection(100, 90) === 0 && swipeDirection(0, -100) === 0);
 check('drag-end click far from start is a drag click', isDragEndClick(100, 200, 300, 200) === true);
 check('tap click near its start is not a drag click', isDragEndClick(100, 200, 103, 202) === false);
+
+// ---- orchestration: templates ----
+check('orchestrate: 4 templates (translate-doc, make-ad, research-brief, custom)',
+  WORKFLOW_TEMPLATES.length === 4 && ['translate-doc', 'make-ad', 'research-brief', 'custom'].every((id) => getTemplate(id)));
+check('orchestrate: every template step type is a valid task type',
+  WORKFLOW_TEMPLATES.every((t) => t.steps.every((s) =>
+    (s.mode === 'branch' && s.options && s.rules) || (s.mode === 'parallel' && Array.isArray(s.legs))
+    || ['chat', 'code', 'translate', 'summarise', 'reason', 'image', 'voice'].includes(s.type))));
+check('orchestrate: getTemplate unknown returns null', getTemplate('nope') === null);
+
+// ---- orchestration: preview routes each step before the run ----
+const pv = previewWorkflow(getTemplate('translate-doc'), {});
+check('orchestrate: preview routes all 4 translate-doc steps',
+  pv.steps.length === 4 && pv.steps.every((s) => s.model && s.reasons && s.costEstimate && s.latencyEstimate));
+check('orchestrate: preview translate step rides the Groq path',
+  pv.steps.find((s) => s.id === 'translate').model === 'gpt-oss-120b');
+check('orchestrate: preview reasons cover all four dimensions per step',
+  pv.steps.every((s) => ['uptime', 'cost', 'quality', 'type'].every((k) => typeof s.reasons[k] === 'string')));
+check('orchestrate: preview receipt names the fallback chain',
+  pv.steps.every((s) => /Fallback chain/.test(s.receipt)));
+const pvAd = previewWorkflow(getTemplate('make-ad'), {});
+check('orchestrate: make-ad image step is parallel with cheap + quality legs',
+  pvAd.steps.find((s) => s.id === 'image').mode === 'parallel'
+  && pvAd.steps.find((s) => s.id === 'image').legs.map((l) => l.model).includes('flux-schnell')
+  && pvAd.steps.find((s) => s.id === 'image').legs.map((l) => l.model).includes('gemini-2.5-flash-image'));
+check('orchestrate: make-ad voiceover routes to Google TTS (cheap path)',
+  pvAd.steps.find((s) => s.id === 'voiceover').model === 'google-tts-standard');
+const pvRb = previewWorkflow(getTemplate('research-brief'), {});
+check('orchestrate: research-brief has a branch step with a default path',
+  pvRb.steps.find((s) => s.mode === 'branch')?.defaultGoto === 'summarise-short');
+check('orchestrate: preview with groq down re-routes the translate step',
+  previewWorkflow(getTemplate('translate-doc'), { health: { groq: 'down' } }).steps.find((s) => s.id === 'translate').model !== 'gpt-oss-120b');
+check('orchestrate: preview never routes a paid model by default',
+  [pv, pvAd, pvRb].every((p) => p.steps.every((s) => (s.legs || [s]).every((x) => !x.model || !getModel(x.model).paid))));
+
+// ---- orchestration: simulated runs ----
+const runDoc = await runWorkflow(getTemplate('translate-doc'), { fast: true });
+check('orchestrate: simulated translate-doc run completes',
+  runDoc.status === 'completed' && runDoc.steps.length === 4 && runDoc.simulated === true);
+check('orchestrate: every step carries its own receipt, cost and latency',
+  runDoc.steps.every((s) => s.receipt && typeof s.costUsd === 'number' && typeof s.latencyMs === 'number' && s.model));
+check('orchestrate: step output feeds the next step (translate sees the input text)',
+  runDoc.steps.find((s) => s.id === 'translate').output.includes('Good morning'));
+check('orchestrate: totals add up (cost + latency)',
+  // Totals cost is rounded to 6 decimals in the log, so allow 1e-6.
+  Math.abs(runDoc.totals.costUsd - runDoc.steps.reduce((a, s) => a + (s.costUsd || 0), 0)) < 1e-6
+  && runDoc.totals.latencyMs === runDoc.steps.reduce((a, s) => a + (s.latencyMs || 0), 0));
+check('orchestrate: run log has started/finished timestamps',
+  runDoc.startedAt && runDoc.finishedAt && runDoc.startedAt <= runDoc.finishedAt);
+const runAd = await runWorkflow(getTemplate('make-ad'), { fast: true });
+check('orchestrate: simulated make-ad run completes with a merged parallel step',
+  runAd.status === 'completed' && runAd.steps.find((s) => s.id === 'image').status === 'completed'
+  && runAd.steps.find((s) => s.id === 'image').legs.length === 2
+  && /Compared 2 models/.test(runAd.steps.find((s) => s.id === 'image').note));
+check('orchestrate: parallel merge keeps the best-quality leg (Nano Banana)',
+  runAd.steps.find((s) => s.id === 'image').model === 'gemini-2.5-flash-image');
+check('orchestrate: make-ad voiceover is a TTS step with a simulated voiceover',
+  /Simulated voiceover/.test(runAd.steps.find((s) => s.id === 'voiceover').output));
+const runRbShort = await runWorkflow(getTemplate('research-brief'), { fast: true });
+check('orchestrate: research-brief short input takes the short-summary path',
+  runRbShort.status === 'completed'
+  && runRbShort.steps.find((s) => s.id === 'summarise-short').status === 'completed'
+  && runRbShort.steps.find((s) => s.id === 'summarise-long').status === 'skipped');
+const runRbLong = await runWorkflow(getTemplate('research-brief'), { fast: true, input: 'x'.repeat(200) });
+check('orchestrate: research-brief long input takes the long-summary path',
+  runRbLong.steps.find((s) => s.id === 'summarise-long').status === 'completed'
+  && runRbLong.steps.find((s) => s.id === 'summarise-short').status === 'skipped');
+check('orchestrate: branch step is logged with the rule outcome',
+  /Rule matched|No rule matched/.test(runRbLong.steps.find((s) => s.mode === 'branch').note));
+
+// ---- orchestration: per-step fallback ----
+const runFb = await runWorkflow(getTemplate('translate-doc'), { fast: true, simulateFailures: { translate: 1 } });
+check('orchestrate: a failing primary falls back to the next model in the chain',
+  runFb.status === 'completed' && runFb.steps.find((s) => s.id === 'translate').status === 'completed'
+  && runFb.steps.find((s) => s.id === 'translate').model !== 'gpt-oss-120b'
+  && runFb.steps.find((s) => s.id === 'translate').fallback.tried.includes('gpt-oss-120b'));
+check('orchestrate: the fallback note names the failure and the takeover',
+  /took over after 1 failure/.test(runFb.steps.find((s) => s.id === 'translate').fallback.note));
+const runAllFail = await runWorkflow(getTemplate('translate-doc'), { fast: true, simulateFailures: { extract: 99 } });
+check('orchestrate: a step whose whole chain fails stops the workflow with a plain note',
+  runAllFail.status === 'failed' && runAllFail.steps[0].status === 'failed' && /Every model in the chain failed/.test(runAllFail.steps[0].note));
+
+// ---- orchestration: custom chain ----
+const custom = buildCustomChain([{ type: 'chat' }, { type: 'summarise' }]);
+check('orchestrate: custom chain builds from task types', custom.id === 'custom' && custom.steps.length === 2
+  && custom.steps[0].inputFrom === 'input' && custom.steps[1].inputFrom === 'prev');
+const runCustom = await runWorkflow(custom, { input: 'Hello world', fast: true });
+check('orchestrate: custom chain runs simulated end to end',
+  runCustom.status === 'completed' && runCustom.steps.length === 2);
+let threw = false;
+try { buildCustomChain([]); } catch { threw = true; }
+check('orchestrate: empty custom chain throws', threw);
+threw = false;
+try { buildCustomChain([{ type: 'dance' }]); } catch { threw = true; }
+check('orchestrate: unknown task type in a custom chain throws', threw);
+check('orchestrate: custom voice step defaults to STT',
+  buildCustomChain([{ type: 'voice' }]).steps[0].needs === 'stt'
+  && buildCustomChain([{ type: 'voice', needs: 'tts' }]).steps[0].needs === 'tts');
+
+// ---- orchestration: log helpers ----
+check('orchestrate: workflowTotals mirrors the log totals',
+  workflowTotals(runDoc).costUsd === runDoc.totals.costUsd && workflowTotals(runDoc).stepsRun === 4);
+check('orchestrate: exportLogJSON parses back to the same run',
+  JSON.parse(exportLogJSON(runDoc)).id === runDoc.id);
+check('orchestrate: formatLogText names the workflow, the status and the totals',
+  /Translate a document/.test(formatLogText(runDoc)) && /SIMULATED/.test(formatLogText(runDoc)) && /Totals:/.test(formatLogText(runDoc)));
 
 console.log(`\n${count - failures}/${count} passed`);
 process.exit(failures ? 1 : 0);

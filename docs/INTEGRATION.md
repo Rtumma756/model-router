@@ -57,6 +57,49 @@ estimateCost(model, task);          // { amount, currency, unit, note }
 estimateLatency(model, task);       // { ms, note }
 ```
 
+## Workflows — `orchestrate.js`
+
+`orchestrate.js` is the orchestration layer on top of `router.js`: a
+multi-step workflow where EACH step is routed independently through
+`route()`, so every step carries its own route receipt, measured
+cost/latency, and fallback notes. Zero dependencies, browser ESM + Node,
+same style as `router.js`. Existing apps stay untouched — orchestration
+is opt-in, on demand.
+
+```js
+import { previewWorkflow, runWorkflow, WORKFLOW_TEMPLATES } from './orchestrate.js';
+
+// See every step's routed model + reasons BEFORE running:
+const preview = previewWorkflow(WORKFLOW_TEMPLATES[0], { health });
+// preview.steps[1] -> { id: 'translate', model: 'gpt-oss-120b',
+//   reasons: { uptime, cost, quality, type }, costEstimate, latencyEstimate, receipt, fallbackChain }
+
+// Run it. Simulated by default — clearly labelled, no keys, no real calls:
+const log = await runWorkflow(WORKFLOW_TEMPLATES[0], { input: 'Good morning', simulate: true });
+// log.steps -> per-step { model, receipt, costUsd, latencyMs, output, fallback: { tried, note } }
+// log.totals -> { costUsd, latencyMs, fallbacks, stepsRun, stepsSkipped }
+// Real execution: pass your own executor (BYOK keys stay in the caller):
+const real = await runWorkflow(def, { input, simulate: false,
+  executor: async ({ model, task }) => callYourModel(model, task, keyFor(model.provider)) });
+```
+
+Primitives: **sequence** (one step's output feeds the next),
+**parallel** (same task on N models, compared and merged — best quality,
+then cost), **per-step fallback** (next model in the step's chain on
+failure — no dropped turn), **branch** (choose the next step by a simple
+rule on the input or the previous step's output, e.g.
+`{ when: { source: 'input', minLength: 120 }, goto: 'summarise-long' }`).
+A step whose whole chain fails stops the workflow with a plain-words
+note — the next step never runs on missing input.
+
+Prebuilt templates: `translate-doc` (extract → translate → review →
+final), `make-ad` (copy → image in parallel → voiceover),
+`research-brief` (gather → branch on brief length → summarise → draft),
+and `custom` — build your own with `buildCustomChain([{ type: 'chat' },
+{ type: 'summarise' }])` from Chat, Code, Translate, Summarise, Reason,
+Image, Voice. Export a run with `exportLogJSON(log)` /
+`formatLogText(log)`.
+
 ## User override — `routeModel()`
 
 ```js
@@ -116,6 +159,64 @@ const r = route({ type: 'chat', prompt }, { health: liveHealth });
 // r.model is the free-first pick; r.fallbackChain gives the fan-out order.
 // To offer the user a choice of free models:
 const freeChat = MODELS.filter(m => !m.paid && m.kinds.includes('chat'));
+```
+
+## Workflows per app — one example each
+
+### JusTalk — translate pipeline as an orchestrated workflow
+
+The live-call translate path becomes one workflow run: hear (STT) →
+translate → speak (TTS), each step routed on its own. A failed translate
+step falls back down its own chain instead of dropping the turn.
+
+```js
+import { runWorkflow, buildCustomChain } from './orchestrate.js';
+
+const justalkPipeline = buildCustomChain([
+  { type: 'voice', needs: 'stt', label: 'Hear' },
+  { type: 'translate', label: 'Translate', targetLanguage: 'es' },
+  { type: 'voice', needs: 'tts', label: 'Speak' },
+]);
+const log = await runWorkflow(justalkPipeline, { input: heardText, simulate: false,
+  executor: async ({ model, task }) => callJusTalkModel(model, task) });
+// log.steps[1].model -> 'gpt-oss-120b' (Groq path, proven in JusTalk);
+// log.steps[2].model -> 'google-tts-standard' (cheap TTS path).
+// NOTE: in the demo app, STT steps cannot run inside a workflow —
+// recording needs a live mic, which belongs to the Single-route Run
+// step. The executor throws a plain-words error and the workflow stops
+// at that step instead of failing silently.
+```
+
+### Ad maker — ad pipeline
+
+The ad-maker pipeline as a template: copy → image in parallel → voiceover.
+The image step runs FLUX (cheap) and Nano Banana (quality) side by side
+and keeps the best, so the user sees the comparison instead of a silent pick.
+
+```js
+import { runWorkflow, getTemplate } from './orchestrate.js';
+
+const log = await runWorkflow(getTemplate('make-ad'), { input: adBrief, simulate: false,
+  executor: async ({ model, task }) => callAdMakerModel(model, task) });
+// log.steps[1] (image) -> legs: flux-schnell + gemini-2.5-flash-image,
+//   merged: kept Nano Banana (best quality); also ran FLUX.1 schnell.
+// log.steps[2] (voiceover) -> 'google-tts-standard', $0 inside the free allowance.
+```
+
+### FusionAI — research brief
+
+A research brief as a workflow: gather → branch on brief length →
+summarise → draft. Long briefs take the long-summary path; short ones
+skip it, and the log records which path was taken and why.
+
+```js
+import { runWorkflow, getTemplate } from './orchestrate.js';
+
+const log = await runWorkflow(getTemplate('research-brief'), { input: topic, simulate: false,
+  executor: async ({ model, task }) => callFusionModel(model, task) });
+// log.steps[1] (branch) -> note: 'Rule matched (input longer than 120
+//   chars → summarise-long) — next step: summarise-long.'
+//   The untaken step is logged as 'skipped', never silently dropped.
 ```
 
 ## Prices the router uses (verified Dec 4, 2026)

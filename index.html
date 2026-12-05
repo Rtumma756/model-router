@@ -25,6 +25,11 @@
     <button id="btn-health" class="btn mini">Refresh</button>
   </div>
 
+  <div class="mode-switch" role="group" aria-label="Mode">
+    <button id="mode-route" class="chip selected">Single route</button>
+    <button id="mode-workflows" class="chip">Workflows</button>
+  </div>
+
   <nav class="stepper" aria-label="Steps">
     <button class="step-dot active" data-step="1" aria-label="Step 1 Task"><span>1</span>Task</button>
     <button class="step-dot" data-step="2" aria-label="Step 2 Route"><span>2</span>Route</button>
@@ -39,9 +44,9 @@
         <p>Pick the kind of work. The router does the rest.</p>
       </div>
       <div id="type-row" class="chips" role="group" aria-label="Task type">
-        <button class="chip selected" data-type="chat">Chat</button>
+        <button class="chip" data-type="chat">Chat</button>
         <button class="chip" data-type="code">Code</button>
-        <button class="chip" data-type="translate">Translate</button>
+        <button class="chip selected" data-type="translate">Translate</button>
         <button class="chip" data-type="summarise">Summarise</button>
         <button class="chip" data-type="reason">Reason</button>
         <button class="chip" data-type="image">Image</button>
@@ -141,6 +146,62 @@
       <div class="nav-row"><button class="btn ghost" data-goto="2">← Back to route</button><button class="btn ghost" id="btn-start-over">Start over</button></div>
     </section>
   </main>
+
+  <!-- WORKFLOWS MODE -->
+  <section id="workflows" class="hidden" aria-label="Workflows">
+    <div class="step-hero" data-bg-wf>
+      <div class="anim-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <h2>Workflows</h2>
+      <p>Chain routed steps — each step picks its own model, with its own receipt, cost and fallback.</p>
+    </div>
+    <h3>Pick a workflow</h3>
+    <div id="wf-templates" class="chips" role="group" aria-label="Workflow template"></div>
+    <p id="wf-blurb" class="muted small"></p>
+    <label class="field-label" for="wf-input" id="wf-input-label">Input</label>
+    <textarea id="wf-input" rows="3"></textarea>
+    <div id="wf-lang-row" class="field-row hidden">
+      <label for="wf-lang">Target language</label>
+      <select id="wf-lang">
+        <option value="Spanish">Spanish</option><option value="French">French</option>
+        <option value="German">German</option><option value="Hindi">Hindi</option>
+        <option value="Telugu">Telugu</option><option value="Gujarati">Gujarati</option>
+        <option value="Tamil">Tamil</option><option value="Portuguese">Portuguese</option>
+        <option value="Japanese">Japanese</option>
+      </select>
+    </div>
+    <h3>Steps — routed before you run</h3>
+    <div id="wf-steps" class="wf-steps"></div>
+    <div class="run-actions">
+      <button id="btn-wf-run-sim" class="btn primary">Run (simulated, no key)</button>
+      <button id="btn-wf-run-real" class="btn ghost">Run for real (BYOK)</button>
+    </div>
+    <div id="wf-status" class="muted" aria-live="polite"></div>
+    <div id="wf-results" class="wf-results"></div>
+    <div id="wf-totals" class="measured hidden"></div>
+    <h3>Run log <span class="muted small">— export it</span></h3>
+    <div class="run-actions">
+      <button id="btn-wf-export" class="btn ghost" disabled>Download log (JSON)</button>
+      <button id="btn-wf-copy" class="btn ghost" disabled>Copy log</button>
+    </div>
+    <pre id="wf-log" class="result hidden"></pre>
+    <h3>Custom chain — build your own</h3>
+    <p class="muted small">Add steps from the task types. Step 1 takes your input; each later step takes the previous step's output.</p>
+    <div class="field-row">
+      <select id="wf-add-type" aria-label="Step type">
+        <option value="chat">Chat</option><option value="code">Code</option>
+        <option value="translate">Translate</option><option value="summarise">Summarise</option>
+        <option value="reason">Reason</option><option value="image">Image</option>
+        <option value="voice">Voice</option>
+      </select>
+      <select id="wf-add-need" class="hidden" aria-label="Voice job">
+        <option value="stt">Speech to text</option><option value="tts">Text to speech</option>
+      </select>
+      <button id="btn-wf-add-step" class="btn ghost">Add step</button>
+    </div>
+    <div id="wf-custom-steps" class="wf-steps"></div>
+    <div class="run-actions"><button id="btn-wf-use-custom" class="btn ghost" disabled>Use this chain</button></div>
+    <p class="muted small">Workflows are opt-in: nothing here touches the single-route flow, and no other app changes. Simulated runs are labelled simulated and burn no key.</p>
+  </section>
 
   <footer class="foot muted small">
     Router module: <code>router.js</code> — zero dependencies, import it anywhere.

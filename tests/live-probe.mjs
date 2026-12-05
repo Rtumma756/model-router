@@ -24,7 +24,8 @@ function check(name, ok, extra = '') {
 // Needs the CONNECT relay for egress: run `node tests/proxy-relay.mjs`
 // in another shell first, then this script.
 const browser = await chromium.launch({ channel: 'chromium', args: ['--proxy-server=http://127.0.0.1:3129'] });
-const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+const context = await browser.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (e) => { console.log('  PAGEERROR ' + e.message); failures++; });
 page.on('console', (m) => { if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) errors.push(m.text()); });
@@ -33,6 +34,8 @@ try {
   await page.waitForTimeout(1500);
   check('home renders live', await page.locator('text=Model Router').first().isVisible());
   check('7 task-type chips live', (await page.locator('#type-row .chip').count()) === 7);
+  check('fresh load live selects the Translate chip (chip and state agree)', await page.locator('#type-row [data-type="translate"]').evaluate((el) => el.classList.contains('selected')));
+  check('fresh load live prompt is the translate sample', (await page.locator('#f-prompt').inputValue()) === 'Translate "Good morning, how are you?" into Spanish.');
   check('health dots render live', (await page.locator('#health-dots .dot').count()) === 6);
   check('health dots are up/unknown, never all down', (await page.locator('#health-dots .dot.down').count()) < 6);
   check('no overflow live at 390px', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
@@ -93,11 +96,63 @@ try {
   await page.click('#btn-start-over');
   await page.waitForTimeout(300);
   check('start over live returns to step 1', await page.locator('#step-1').evaluate((el) => el.classList.contains('active')));
-  check('start over live selects the Chat chip', await page.locator('#type-row [data-type="chat"]').evaluate((el) => el.classList.contains('selected')));
+  check('start over live selects the Translate chip', await page.locator('#type-row [data-type="translate"]').evaluate((el) => el.classList.contains('selected')));
   check('start over live restores the original sample prompt', (await page.locator('#f-prompt').inputValue()) === 'Translate "Good morning, how are you?" into Spanish.');
   await page.click('[data-goto="2"]');
   await page.waitForTimeout(500);
   check('start over live clears the override — route is the router pick again', (await page.locator('#route-model').textContent()).includes('gpt-oss-120b'));
+  // Voice picker live: choosing TTS routes to a TTS model.
+  await page.click('.step-dot[data-step="1"]');
+  await page.click('#type-row [data-type="voice"]');
+  await page.selectOption('#f-voice-need', 'tts');
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(500);
+  check('voice TTS live routes to Google Cloud TTS', (await page.locator('#route-model').textContent()).includes('Google Cloud TTS'));
+  // ---- Workflows mode live ----
+  await page.click('#mode-workflows');
+  await page.waitForTimeout(400);
+  check('workflows mode live shows 4 templates', (await page.locator('#wf-templates .chip').count()) === 4);
+  check('no overflow live at 390px in workflows mode', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  for (const [id, needle, label] of [['translate-doc', 'gpt-oss-120b', 'Translate'], ['make-ad', 'Google Cloud TTS', 'Make an ad'], ['research-brief', 'Long brief?', 'Research brief']]) {
+    await page.click(`#wf-templates [data-wf="${id}"]`);
+    await page.waitForTimeout(300);
+    const stepsText = await page.locator('#wf-steps').textContent();
+    check(`workflow preview live: ${label} shows per-step routed models`, stepsText.includes(needle), stepsText.slice(0, 200));
+  }
+  await page.click('#wf-templates [data-wf="translate-doc"]');
+  await page.waitForTimeout(300);
+  await page.click('#btn-wf-run-sim');
+  await page.waitForTimeout(5000);
+  check('simulated workflow run live completes with 4 per-step results', (await page.locator('#wf-results .wf-step').count()) === 4);
+  check('workflow totals live show cost + latency', (await page.locator('#wf-totals').textContent()).includes('Total cost'));
+  check('run log live renders as JSON', (await page.locator('#wf-log').textContent()).includes('"workflowId": "translate-doc"'));
+  const dlPromise = page.waitForEvent('download', { timeout: 5000 });
+  await page.click('#btn-wf-export');
+  const dl = await dlPromise;
+  check('run log live downloads as a JSON file', dl.suggestedFilename().startsWith('workflow-log-') && dl.suggestedFilename().endsWith('.json'), dl.suggestedFilename());
+  // Custom chain live: add 2 steps, use it, run simulated.
+  await page.selectOption('#wf-add-type', 'chat');
+  await page.click('#btn-wf-add-step');
+  await page.selectOption('#wf-add-type', 'summarise');
+  await page.click('#btn-wf-add-step');
+  await page.waitForTimeout(200);
+  check('custom chain live lists the 2 added steps', (await page.locator('#wf-custom-steps .wf-step').count()) === 2);
+  await page.click('#btn-wf-use-custom');
+  await page.waitForTimeout(300);
+  await page.fill('#wf-input', 'Hello world, this is a test input for the custom chain.');
+  await page.click('#btn-wf-run-sim');
+  await page.waitForTimeout(3000);
+  check('custom chain live simulated run completes with 2 steps', (await page.locator('#wf-results .wf-step').count()) === 2
+    && (await page.locator('#wf-log').textContent()).includes('"workflowId": "custom"'));
+  check('no overflow live after a workflow run', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  // Back to Single route live: the 3-step flow is intact.
+  await page.click('#mode-route');
+  await page.waitForTimeout(300);
+  await page.click('.step-dot[data-step="1"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(500);
+  check('3-step flow live still routes Translate → Groq after workflows', (await page.locator('#route-model').textContent()).includes('gpt-oss-120b'));
   // /api/health live via the page's own fetch (same origin).
   const health = await page.evaluate(async () => {
     const r = await fetch('/api/health');

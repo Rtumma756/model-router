@@ -55,7 +55,8 @@ function check(name, ok, extra = '') {
 }
 
 const browser = await chromium.launch({ channel: 'chromium' });
-const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+const context = await browser.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 page.on('console', (m) => {
@@ -72,6 +73,12 @@ try {
   check('home renders: title + 3 steps', await page.locator('text=Model Router').first().isVisible()
     && (await page.locator('.step-dot').count()) === 3);
   check('7 task-type chips', (await page.locator('#type-row .chip').count()) === 7);
+  // Dec 5 boot-chip fix: chip and state agree — Translate is selected on
+  // a fresh load, matching state.type 'translate' and the sample prompt
+  // (v1 selected the Chat chip while the state was translate).
+  check('fresh load selects the Translate chip (chip and state agree)', await page.locator('#type-row [data-type="translate"]').evaluate((el) => el.classList.contains('selected')));
+  check('fresh load prompt is the translate sample', (await page.locator('#f-prompt').inputValue()) === 'Translate "Good morning, how are you?" into Spanish.');
+  check('fresh load shows the target-language picker', await page.locator('#lang-row').isVisible());
   check('health dots render (6 providers)', (await page.locator('#health-dots .dot').count()) === 6);
   check('health shows up dots', (await page.locator('#health-dots .dot.up').count()) >= 1);
   check('no overflow at 390px on step 1', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
@@ -147,6 +154,18 @@ try {
   await page.click('[data-goto="2"]');
   await page.waitForTimeout(400);
   check('voice STT routes to Whisper', (await page.locator('#route-model').textContent()).includes('Whisper'));
+  // Dec 5 voice-picker fix: the #f-voice-need select was dead in v1
+  // (STT worked, TTS unreachable). Choosing TTS must route to a TTS
+  // model — Google Cloud TTS first — and the Run step must offer it.
+  await page.click('.step-dot[data-step="1"]');
+  await page.selectOption('#f-voice-need', 'tts');
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(400);
+  check('voice TTS routes to Google Cloud TTS', (await page.locator('#route-model').textContent()).includes('Google Cloud TTS'));
+  check('voice TTS type reason says text to speech', (await page.locator('#route-reasons').textContent()).includes('text to speech'));
+  await page.click('[data-goto="3"]');
+  await page.waitForTimeout(400);
+  check('run step offers the TTS model', (await page.locator('#run-model').textContent()).includes('Google Cloud TTS'));
 
   // Swipe with mouse drag: step 2 -> step 3.
   await page.click('.step-dot[data-step="2"]');
@@ -182,7 +201,7 @@ try {
   await page.click('#btn-start-over');
   await page.waitForTimeout(300);
   check('start over returns to step 1', await page.locator('#step-1').evaluate((el) => el.classList.contains('active')));
-  check('start over selects the Chat chip', await page.locator('#type-row [data-type="chat"]').evaluate((el) => el.classList.contains('selected')));
+  check('start over selects the Translate chip (chip and state agree)', await page.locator('#type-row [data-type="translate"]').evaluate((el) => el.classList.contains('selected')));
   check('start over restores the original sample prompt', (await page.locator('#f-prompt').inputValue()) === 'Translate "Good morning, how are you?" into Spanish.');
   check('start over clears the paid opt-in', !(await page.locator('#f-allow-paid').isChecked()));
   check('start over hides the voice-job picker', await page.locator('#voice-row').isHidden());
@@ -191,6 +210,76 @@ try {
   await page.waitForTimeout(400);
   check('start over clears the override — route is the router pick again', (await page.locator('#route-model').textContent()).includes('gpt-oss-120b'));
   check('start over: route reasons name the router pick', (await page.locator('#route-reasons').textContent()).includes('gpt-oss-120b'));
+
+  // ---- Workflows mode ----
+  await page.click('#mode-workflows');
+  await page.waitForTimeout(400);
+  check('workflows mode shows the Workflows area and hides the 3 steps',
+    await page.locator('#workflows').isVisible() && await page.locator('#steps').isHidden());
+  check('workflows mode lists 4 templates', (await page.locator('#wf-templates .chip').count()) === 4);
+  check('no overflow at 390px in workflows mode', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  // Each template previews its per-step routed models + reasons BEFORE running.
+  const previews = [
+    ['translate-doc', 'gpt-oss-120b', 'Translate'],
+    ['make-ad', 'Google Cloud TTS', 'Make an ad'],
+    ['research-brief', 'Long brief?', 'Research brief'],
+  ];
+  for (const [id, needle, label] of previews) {
+    await page.click(`#wf-templates [data-wf="${id}"]`);
+    await page.waitForTimeout(300);
+    const stepsText = await page.locator('#wf-steps').textContent();
+    check(`workflow preview: ${label} shows per-step routed models`, stepsText.includes(needle), stepsText.slice(0, 200));
+    check(`workflow preview: ${label} shows per-step reasons`, /quality|scores \d\/5/.test(stepsText) && stepsText.includes('$'), stepsText.slice(0, 200));
+  }
+  await page.click('#wf-templates [data-wf="make-ad"]');
+  await page.waitForTimeout(300);
+  const adSteps = await page.locator('#wf-steps').textContent();
+  check('make-ad preview shows the parallel image legs (cheap + quality)',
+    adSteps.includes('FLUX.1 schnell') && adSteps.includes('Nano Banana'), adSteps.slice(0, 200));
+  // Simulated run of translate-doc: per-step + total cost/latency, run log, export.
+  await page.click('#wf-templates [data-wf="translate-doc"]');
+  await page.waitForTimeout(300);
+  await page.click('#btn-wf-run-sim');
+  await page.waitForTimeout(5000);
+  check('simulated workflow run completes with 4 per-step results', (await page.locator('#wf-results .wf-step').count()) === 4);
+  const wfResults = await page.locator('#wf-results').textContent();
+  check('workflow results are labelled simulated', wfResults.includes('simulated'));
+  check('workflow results show per-step cost + latency', /\$\d+\.\d+/.test(wfResults) && /ms/.test(wfResults));
+  check('workflow totals show cost + latency', (await page.locator('#wf-totals').textContent()).includes('Total cost')
+    && (await page.locator('#wf-totals').textContent()).includes('Total latency'));
+  const wfLog = await page.locator('#wf-log').textContent();
+  check('run log renders as JSON with the workflow id', wfLog.includes('"workflowId": "translate-doc"') && wfLog.includes('"simulated": true'));
+  const dlPromise = page.waitForEvent('download', { timeout: 5000 });
+  await page.click('#btn-wf-export');
+  const dl = await dlPromise;
+  check('run log downloads as a JSON file', dl.suggestedFilename().startsWith('workflow-log-') && dl.suggestedFilename().endsWith('.json'), dl.suggestedFilename());
+  check('no overflow at 390px after a workflow run', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  // Custom chain: add 2 steps, use it, run simulated.
+  await page.selectOption('#wf-add-type', 'chat');
+  await page.click('#btn-wf-add-step');
+  await page.selectOption('#wf-add-type', 'summarise');
+  await page.click('#btn-wf-add-step');
+  await page.waitForTimeout(200);
+  check('custom chain builder lists the 2 added steps', (await page.locator('#wf-custom-steps .wf-step').count()) === 2);
+  await page.click('#btn-wf-use-custom');
+  await page.waitForTimeout(300);
+  check('custom chain preview shows its 2 steps', (await page.locator('#wf-steps .wf-step').count()) === 2);
+  await page.fill('#wf-input', 'Hello world, this is a test input for the custom chain.');
+  await page.click('#btn-wf-run-sim');
+  await page.waitForTimeout(3000);
+  check('custom chain simulated run completes with 2 steps', (await page.locator('#wf-results .wf-step').count()) === 2
+    && (await page.locator('#wf-log').textContent()).includes('"workflowId": "custom"'));
+  // Back to Single route: the 3-step flow is intact (mode switch keeps
+  // the step you were on, so go back to step 1 first).
+  await page.click('#mode-route');
+  await page.waitForTimeout(300);
+  await page.click('.step-dot[data-step="1"]');
+  await page.waitForTimeout(300);
+  check('back to single route shows step 1 with the Translate chip', await page.locator('#step-1').isVisible()
+    && await page.locator('#type-row [data-type="translate"]').evaluate((el) => el.classList.contains('selected')));
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(400);
+  check('3-step flow still routes Translate → Groq after workflows', (await page.locator('#route-model').textContent()).includes('gpt-oss-120b'));
 
   // Desktop: no overflow at 1280px.
   const desk = await browser.newPage({ viewport: { width: 1280, height: 900 } });

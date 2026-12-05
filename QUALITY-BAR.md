@@ -99,26 +99,66 @@ untested live flow is unfinished work.
 18. No console/page errors during the full flow.
 19. No key is ever in the repo, and no real model call is burned by the
     smoke checks (validation / wrong-method responses only).
-20. Start over restores the fresh-load state: Chat chip selected, original
-    sample prompt, Step 1, no override, prefer Best, paid opt-in off
-    (Dec 5 fix: `resetToInitial()` in app.js). The next route after
-    Start over is the router's own pick again.
+20. Start over restores the fresh-load state: Translate chip selected,
+    original sample prompt, Step 1, no override, prefer Best, paid
+    opt-in off (Dec 5 fix: `resetToInitial()` in app.js). The next route
+    after Start over is the router's own pick again.
+21. Boot chip and state agree (Dec 5 fix): a fresh load selects the
+    Translate chip — matching boot state.type 'translate' and the
+    translate sample prompt — never the Chat chip while the state is
+    translate (v1 mismatch).
+22. Voice-job picker works (Dec 5 fix): changing `#f-voice-need` updates
+    the route. TTS routes to Google Cloud TTS Standard (cheap path) with
+    Orpheus as the alternate, the type reason says "text to speech", and
+    the Run step offers the TTS model via `callVoice()`.
+23. Orchestration (`orchestrate.js`): 4 templates (translate-doc,
+    make-ad, research-brief, custom); `previewWorkflow()` routes every
+    step before the run with model + all four reasons + cost/latency;
+    `runWorkflow()` simulated completes with per-step receipt, measured
+    cost/latency and totals; step output feeds the next step.
+24. Workflow primitives: sequence chaining, parallel (same task on N
+    models, merged — best quality, then cost — with the comparison kept
+    in the log), per-step fallback (next model in the chain on failure,
+    with a plain-words note; a step whose whole chain fails stops the
+    workflow with a plain note), branch (rule on input/output length or
+    content; the untaken path is logged as skipped, never silently
+    dropped).
+25. Custom chain: builds from the 7 task types, validates (empty list or
+    unknown type throws), voice steps default to STT; runs simulated end
+    to end.
+26. Workflows UI: mode switch keeps the 3-step flow intact; template
+    preview shows per-step routed models + reasons; simulated run shows
+    per-step and total cost/latency; run log renders as JSON and exports
+    (download + copy); custom-chain builder adds/removes steps and runs
+    them; no overflow at 390px in Workflows mode.
+27. Orchestration is opt-in and free-first: no paid model routes in any
+    workflow by default; simulated runs are labelled simulated and burn
+    no key; real runs use the existing BYOK paths; STT steps cannot run
+    inside a workflow (live mic belongs to the Single-route Run step) and
+    stop the run with a plain-words error instead of failing silently.
 
 ## Regression gate
 
-- `node tests/regression.mjs` — 106 pure-logic checks (catalogue, routing
+- `node tests/regression.mjs` — 140 pure-logic checks (catalogue, routing
   picks, paid exclusion, fallback chain order, health-down skip, score(),
   price math, receipt contents, `routeModel()` override re-derivation,
-  swipe helpers).
-- `node tests/e2e.spec.mjs` — 45 headless-Chromium checks at 390px (full
+  swipe helpers, plus orchestration: templates, preview, simulated runs,
+  parallel merge, branch paths, per-step fallback, custom-chain
+  validation, log helpers).
+- `node tests/e2e.spec.mjs` — 73 headless-Chromium checks at 390px (full
   user flows: 3 steps, route with no key, override reasons, Start over
-  reset, compare, history, swipe mouse, no overflow, no page errors)
+  reset, compare, history, swipe mouse, no overflow, no page errors;
+  boot-chip agreement; voice-picker TTS routing; Workflows mode —
+  template previews, simulated runs, run-log export, custom chain)
   plus desktop checks.
 - `node tests/smoke-live.mjs` — live production checks (homepage + assets
   200, `/api/health` answers with per-provider statuses, no real model
   calls burned).
 - `node tests/live-probe.mjs` — headless-Chromium UI probe against
-  production (needs `node tests/proxy-relay.mjs` running first for egress).
+  production (needs `node tests/proxy-relay.mjs` running first for egress):
+  3 steps, route with no key, override, compare, history, swipe, health,
+  boot-chip agreement, voice-picker TTS routing, Workflows mode
+  (template previews, simulated runs, run-log export, custom chain).
 - Deploy note: `scripts/deploy-vercel.mjs` uploads files over 32KB with
   `upload_file` (by sha) instead of inlining them — a single inlined
   `--arguments-json` trips the 128KB argv cap (`spawn E2BIG`). Files over
@@ -128,7 +168,11 @@ untested live flow is unfinished work.
 
 - Real touch swipe on a phone (headless CDP touch is the proxy).
 - Real model calls with the user's own keys (BYOK — keys are his to add).
+- Real workflow runs (BYOK) — simulated runs are proven headless; a real
+  run needs his keys.
 - Voice recording (STT) on iOS Safari (push-to-talk path; headless cannot
   grant a mic).
+- STT steps inside a workflow run (live mic belongs to the Single-route
+  Run step — see item 27).
 - True 390px overflow eyeball (cloud browser cannot resize; headless
   390px is the proxy).

@@ -20,12 +20,14 @@ const home = await get('/');
 check('homepage 200', home.status === 200, String(home.status));
 check('homepage has app title', home.text.includes('Model Router'));
 check('homepage references router.js + app.js', home.text.includes('router.js') && home.text.includes('app.js'));
-for (const f of ['/router.js', '/app.js', '/styles.css']) {
+for (const f of ['/router.js', '/orchestrate.js', '/app.js', '/styles.css']) {
   const r = await get(f);
   check(`${f} 200`, r.status === 200, String(r.status));
 }
 const routerText = (await get('/router.js')).text;
 check('served router.js has the route API', routerText.includes('export function route') && routerText.includes('gpt-oss-120b'));
+const orchText = (await get('/orchestrate.js')).text;
+check('served orchestrate.js has the workflow API', orchText.includes('export async function runWorkflow') && orchText.includes('translate-doc'));
 check('served router.js has the Nano Banana retirement note', routerText.includes('2027-03-15'));
 // /api/health: free probe, no keys, no model call burned.
 const h = await fetch(BASE + '/api/health');
