@@ -145,10 +145,12 @@ try {
   check('custom chain live simulated run completes with 2 steps', (await page.locator('#wf-results .wf-step').count()) === 2
     && (await page.locator('#wf-log').textContent()).includes('"workflowId": "custom"'));
   check('no overflow live after a workflow run', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
-  // Back to Single route live: the 3-step flow is intact.
+  // Back to Single route live: the 3-step flow is intact. (The voice
+  // TTS test left the type on Voice, so pick Translate first.)
   await page.click('#mode-route');
   await page.waitForTimeout(300);
   await page.click('.step-dot[data-step="1"]');
+  await page.click('#type-row [data-type="translate"]');
   await page.waitForTimeout(300);
   await page.click('[data-goto="2"]');
   await page.waitForTimeout(500);
