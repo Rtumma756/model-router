@@ -210,6 +210,11 @@ untested live flow is unfinished work.
     wrapped in try/catch, so a bad legacy history record can never kill
     boot or wedge Jobs. A seeded profile with one good entry + corrupt
     junk boots and opens Jobs with the migrated run listed.
+43. Dec 5 phone bug — static hero ring: `.anim-ring` (step heroes,
+    incl. Jobs) no longer animates. It was an endlessly spinning ring
+    identical to a loading spinner, so on an empty Jobs view the user
+    read it as "still loading". Same shape and colours, no rotation,
+    no animation — the `@keyframes spin` rule is gone with it.
 
 ## Regression gate
 

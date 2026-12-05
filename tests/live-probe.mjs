@@ -176,6 +176,12 @@ try {
   // ---- Jobs view live: one shared record (1 single + 3 workflows) ----
   await page.click('#mode-jobs');
   await page.waitForTimeout(400);
+  check('hero ring is static live — no infinite spin on any .anim-ring',
+    await page.evaluate(() => [...document.querySelectorAll('.anim-ring')].length >= 2
+      && [...document.querySelectorAll('.anim-ring')].every((el) => {
+        const cs = getComputedStyle(el);
+        return cs.animationName === 'none' && cs.animationDuration === '0s';
+      })));
   check('jobs mode live lists every run — 1 single + 3 workflows', (await page.locator('#jobs-list .job-row').count()) === 4);
   check('jobs summary live rolls up runs + cost', (await page.locator('#jobs-summary').textContent()).includes('4 runs'));
   const jobsTextLive = await page.locator('#jobs-list').textContent();

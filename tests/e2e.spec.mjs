@@ -310,6 +310,12 @@ try {
   await page.waitForTimeout(400);
   check('jobs mode shows the Jobs area and hides the 3 steps',
     await page.locator('#jobs').isVisible() && await page.locator('#steps').isHidden());
+  check('hero ring is static — no infinite spin on any .anim-ring',
+    await page.evaluate(() => [...document.querySelectorAll('.anim-ring')].length >= 2
+      && [...document.querySelectorAll('.anim-ring')].every((el) => {
+        const cs = getComputedStyle(el);
+        return cs.animationName === 'none' && cs.animationDuration === '0s';
+      })));
   check('jobs lists every run — 1 single + 3 workflows', (await page.locator('#jobs-list .job-row').count()) === 4);
   check('jobs summary rolls up runs + cost', (await page.locator('#jobs-summary').textContent()).includes('4 runs'));
   const jobsText = await page.locator('#jobs-list').textContent();

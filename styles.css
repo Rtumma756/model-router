@@ -62,8 +62,7 @@ a { color: var(--accent); }
 .anim-bars i:nth-child(1) { height: 14px; } .anim-bars i:nth-child(2) { height: 26px; animation-delay: .15s; }
 .anim-bars i:nth-child(3) { height: 38px; animation-delay: .3s; } .anim-bars i:nth-child(4) { height: 20px; animation-delay: .45s; }
 @keyframes bars { 0%,100% { transform: scaleY(.6); } 50% { transform: scaleY(1); } }
-.anim-ring { width: 42px; height: 42px; border-radius: 50%; border: 4px solid var(--accent); border-top-color: transparent; animation: spin 1.4s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
+.anim-ring { width: 42px; height: 42px; border-radius: 50%; border: 4px solid var(--accent); border-top-color: transparent; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
 .chip { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 8px 13px; font-size: 14px; cursor: pointer; }

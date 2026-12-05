@@ -50,6 +50,12 @@ check('served orchestrate.js has the workflow API', orchText.includes('export as
 check('served orchestrate.js has the unified runTask entry point', orchText.includes('export async function runTask'));
 const jobsText = (await get('/jobs.js')).text;
 check('served jobs.js has the shared record API', jobsText.includes('export function addJob') && jobsText.includes('export function normalizeJob') && jobsText.includes('export function migrateLegacyHistory'));
+// Dec 5 phone bug: the hero ring spun forever and read as a loading
+// spinner, so the served stylesheet must carry no spin animation.
+const cssText = (await get('/styles.css')).text;
+const servedRingRule = (cssText.match(/\.anim-ring\s*\{[^}]*\}/) || [''])[0];
+check('served styles.css: .anim-ring has no animation property', !/animation\s*:/.test(servedRingRule), servedRingRule);
+check('served styles.css: no @keyframes spin rule remains', !/@keyframes\s+spin/.test(cssText));
 check('served router.js has the Nano Banana retirement note', routerText.includes('2027-03-15'));
 // /api/health: free probe, no keys, no model call burned.
 const h = await fetch(BASE + '/api/health');

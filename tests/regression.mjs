@@ -3,6 +3,7 @@
 import R from '../router.js';
 import O from '../orchestrate.js';
 import J from '../jobs.js';
+import { readFileSync } from 'node:fs';
 const { route, routeModel, score, MODELS, PRICING, getModel, estimateCost, estimateLatency, estimateTokens, swipeDirection, isDragEndClick } = R;
 const { WORKFLOW_TEMPLATES, getTemplate, buildCustomChain, previewWorkflow, runWorkflow, runTask, workflowTotals, exportLogJSON, formatLogText, truncateAtWord } = O;
 const { memoryStorage, normalizeJob, readJobs, writeJobs, addJob, clearJobs, jobTotals, migrateLegacyHistory } = J;
@@ -383,6 +384,18 @@ check('orchestrate: exportLogJSON parses back to the same run',
   JSON.parse(exportLogJSON(runDoc)).id === runDoc.id);
 check('orchestrate: formatLogText names the workflow, the status and the totals',
   /Translate a document/.test(formatLogText(runDoc)) && /SIMULATED/.test(formatLogText(runDoc)) && /Totals:/.test(formatLogText(runDoc)));
+
+// ---- hero ring is static (Dec 5 phone bug) ----
+// The .anim-ring in the step heroes was an endlessly spinning ring
+// identical to a loading spinner, so on an empty Jobs view the user
+// read it as "still loading". Same shape and colours, no animation.
+const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+const ringRule = (css.match(/\.anim-ring\s*\{[^}]*\}/) || [''])[0];
+check('css: .anim-ring has no animation property', !/animation\s*:/.test(ringRule), ringRule);
+check('css: no @keyframes spin rule remains', !/@keyframes\s+spin/.test(css));
+check('css: nothing references the spin animation', !/animation:\s*spin/.test(css));
+check('css: .anim-ring keeps its shape and colours', /width:\s*42px/.test(ringRule) && /border-radius:\s*50%/.test(ringRule)
+  && /border-top-color:\s*transparent/.test(ringRule));
 
 console.log(`\n${count - failures}/${count} passed`);
 process.exit(failures ? 1 : 0);
