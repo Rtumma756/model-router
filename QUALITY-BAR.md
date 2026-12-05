@@ -215,6 +215,38 @@ untested live flow is unfinished work.
     identical to a loading spinner, so on an empty Jobs view the user
     read it as "still loading". Same shape and colours, no rotation,
     no animation — the `@keyframes spin` rule is gone with it.
+44. Scenario battery (`scenarios.js`, zero deps): 36 controlled routing
+    questions in 9 groups — task variety (10: every task type, translate
+    in Spanish/French/German, voice STT + TTS), preference variety (5:
+    Best/Cheapest/Fastest/Quality on the same task; image Best vs
+    Cheapest differ, text preferences agree because costs are ~$0),
+    provider down (4: Gemini down, Groq down, both down, all free down),
+    fallback (2: single call + workflow step, first pick fails, chain
+    takes over with a handover note), caps (3: $0.10 fits, tiny cap
+    falls back to a $0 model, tiny cap on images is a plain no-fit),
+    paid (2: default never paid; opted-in paid wins only on merit),
+    override (3: re-derives all four reasons; invalid/wrong-kind/unpaid
+    refuse with null), edge (3: empty prompt, 200k-char prompt, unknown
+    type), workflow (4: per-step reroute with Groq down, parallel legs
+    merged best-quality-first, branch short/long legs, STT step stops
+    plainly). Every scenario asserts the pick, the fallback chain, all
+    four reasons naming the pick, and the cost within any cap.
+45. Scenario helpers are honest about their limits: `validateTask()`
+    is the plain validation the router itself does not do (the router
+    normalises an unknown type to 'chat' and routes an empty prompt);
+    `routeWithCap()` finds the cheapest model BY COST, not by score —
+    the score-led 'cheapest' preference still favours quality while
+    text costs are ~$0 — and says plainly when nothing fits the cap.
+46. Scenarios view: a fourth mode chip (Single route · Workflows ·
+    Jobs · Scenarios) following the existing mode pattern. One tap runs
+    all 36 scenarios, simulated only, and shows a pass/fail table with
+    the picked model, fallback chain and cost per scenario; a failed
+    scenario shows exactly what was expected vs what happened.
+47. Running scenarios writes nothing: no jobs in the Jobs view, no
+    keys, no history, no real model calls — the battery uses mocked
+    health maps, the simulateFailures test plan and a throwing executor
+    for the STT case (same plain-words error as the app's workflow
+    executor). Purity is pinned by repo checks on the module source.
 
 ## Regression gate
 
@@ -228,7 +260,10 @@ untested live flow is unfinished work.
   `onAttempt`, and the `jobs.js` shared record: normalise, add/read/
   clear, totals, legacy migration, cap, corrupt-entry migration; plus
   static CSS checks that the hero ring carries no spin animation).
-- `node tests/e2e.spec.mjs` — 96 headless-Chromium checks at 390px (full
+- `node tests/scenarios.test.js` — 95 checks: the 36-scenario battery
+  all passing (structure, group coverage, purity guards, helper
+  behaviour, every scenario's pass/fail with its evidence).
+- `node tests/e2e.spec.mjs` — 107 headless-Chromium checks at 390px (full
   user flows: 3 steps, route with no key, override reasons, Start over
   reset, compare, history, swipe mouse, no overflow, no page errors;
   boot-chip agreement; voice-picker TTS routing; Workflows mode —
@@ -240,15 +275,18 @@ untested live flow is unfinished work.
   jobs, clear-all empties the record; hero ring is static by computed
   style; stale-version banner hidden on a
   dev build; a seeded profile with corrupt legacy history boots and
-  opens Jobs with the migrated run)
+  opens Jobs with the migrated run; Scenarios mode — 4 mode chips, run
+  all 36 green in-page, down-provider / fallback / paid rows visible,
+  running scenarios writes no jobs)
   plus desktop checks.
-- `node tests/smoke-live.mjs` — 30 live production checks (homepage + assets
+- `node tests/smoke-live.mjs` — 34 live production checks (homepage + assets
   200, `/api/health` answers with per-provider statuses, no real model
   calls burned; cache-busting `?v=<sha>` on app.js + styles.css, build
   SHA meta agrees with version.json, stale-version banner markup,
   served app.js aborts a stalled health probe and guards the legacy
-  migration at boot; served styles.css carries no spin animation).
-- `node tests/live-probe.mjs` — 64 headless-Chromium UI checks against
+  migration at boot; served styles.css carries no spin animation;
+  served scenarios.js 200 + Scenarios chip + app.js imports it).
+- `node tests/live-probe.mjs` — 74 headless-Chromium UI checks against
   production (needs `node tests/proxy-relay.mjs` running first for egress):
   3 steps, route with no key, override, compare, history, swipe, health,
   boot-chip agreement, voice-picker TTS routing, Workflows mode
@@ -260,7 +298,10 @@ untested live flow is unfinished work.
   live build SHA agreement + `?v=` asset
   URLs + banner hidden on the current build; seeded corrupt legacy
   history boots and opens Jobs with the migrated run; a stalled health
-  probe fails fast into the unreachable path).
+  probe fails fast into the unreachable path; Scenarios mode runs all 36
+  green live, down-provider scenario D02 reroutes in the UI, running
+  scenarios writes no jobs live, single-route flow still picks Groq
+  gpt-oss-120b for Translate live).
 - Deploy note: `scripts/deploy-vercel.mjs` uploads files over 32KB with
   `upload_file` (by sha) instead of inlining them — a single inlined
   `--arguments-json` trips the 128KB argv cap (`spawn E2BIG`). Files over

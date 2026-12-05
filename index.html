@@ -35,6 +35,7 @@
     <button id="mode-route" class="chip selected">Single route</button>
     <button id="mode-workflows" class="chip">Workflows</button>
     <button id="mode-jobs" class="chip">Jobs</button>
+    <button id="mode-scenarios" class="chip">Scenarios</button>
   </div>
 
   <nav class="stepper" aria-label="Steps">
@@ -225,6 +226,22 @@
     </div>
     <div class="run-actions"><button id="btn-clear-jobs" class="btn ghost" disabled>Clear all jobs</button></div>
     <p class="muted small">Jobs are the one shared record: a single call is a one-step workflow, so both kinds of run land here with the same entry shape. Clearing History on Step 3 removes single jobs only; workflow jobs stay until you clear them here.</p>
+  </section>
+
+  <!-- SCENARIOS MODE — the routing test battery -->
+  <section id="scenarios" class="hidden" aria-label="Scenarios">
+    <div class="step-hero" data-bg-scen>
+      <div class="anim-ring" aria-hidden="true"></div>
+      <h2>Scenarios</h2>
+      <p>36 controlled routing questions — every task type, every preference, providers down, fallbacks, caps, paid, overrides, edges and workflows.</p>
+    </div>
+    <div class="run-actions">
+      <button id="btn-scenarios-run" class="btn primary">Run all scenarios</button>
+    </div>
+    <p id="scenarios-status" class="muted" aria-live="polite">Simulated only — no keys, no spending, nothing is written to Jobs or history.</p>
+    <p id="scenarios-summary" class="measured hidden"></p>
+    <div id="scenarios-results" class="wf-steps"></div>
+    <p class="muted small">Scenarios run against the routing modules with controlled conditions (mocked health, injected failures, budget caps) — the live probe is never involved, so results are the same on every run. A failed scenario shows exactly what was expected vs what happened.</p>
   </section>
 
   <footer class="foot muted small">

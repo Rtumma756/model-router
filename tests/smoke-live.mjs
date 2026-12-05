@@ -72,6 +72,13 @@ check('/api/health second call is served from the 60s cache', hj2.cached === tru
 // Wrong method: 405 without touching any model or key.
 const post = await fetch(BASE + '/api/health', { method: 'POST' });
 check('/api/health POST answers 405 method_not_allowed', post.status === 405 && (await post.text()).includes('method_not_allowed'), String(post.status));
+// Dec 5 scenarios battery: the module ships and the app wires the
+// fourth mode chip.
+const scen = await get('/scenarios.js');
+check('scenarios.js 200', scen.status === 200, String(scen.status));
+check('served scenarios.js defines the 36-scenario battery', scen.text.includes('runScenarios') && scen.text.includes('SCENARIOS'));
+check('homepage has the fourth mode chip (Scenarios)', home.text.includes('id="mode-scenarios"') && home.text.includes('id="scenarios"'));
+check('served app.js imports the scenarios module', appText.includes('scenarios.js?v=') && appText.includes('runScenarios'));
 
 console.log(`\n${count - failures}/${count} passed`);
 process.exit(failures ? 1 : 0);

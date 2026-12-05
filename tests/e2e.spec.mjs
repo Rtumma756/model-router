@@ -363,6 +363,38 @@ try {
   await page.waitForTimeout(400);
   check('3-step flow still routes Translate → Groq after workflows', (await page.locator('#route-model').textContent()).includes('gpt-oss-120b'));
 
+  // ---- Scenarios mode: the routing test battery (Dec 5) ----
+  // One tap runs all 36 scenarios, simulated only — and must NOT write
+  // jobs into the Jobs view (jobs were cleared above; they stay empty).
+  check('four mode chips now: Single route · Workflows · Jobs · Scenarios', (await page.locator('.mode-switch .chip').count()) === 4);
+  await page.click('#mode-scenarios');
+  await page.waitForTimeout(400);
+  check('scenarios mode shows the Scenarios area and hides the 3 steps',
+    await page.locator('#scenarios').isVisible() && await page.locator('#steps').isHidden());
+  check('scenarios status explains simulated-only, no jobs written',
+    (await page.locator('#scenarios-status').textContent()).includes('Simulated only'));
+  check('no overflow at 390px in scenarios mode', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  await page.click('#btn-scenarios-run');
+  await page.waitForFunction(
+    () => (document.querySelector('#scenarios-status')?.textContent || '').includes('passed'),
+    { timeout: 30000 });
+  check('scenarios run completes: 36/36 passed', (await page.locator('#scenarios-summary').textContent()).includes('36/36 passed'));
+  check('scenarios table lists all 36 scenarios', (await page.locator('#scenarios-results .wf-step').count()) === 36);
+  check('scenarios table shows no failures', (await page.locator('#scenarios-results .scen-badge-fail').count()) === 0
+    && (await page.locator('#scenarios-results .scen-badge-pass').count()) === 36);
+  const scenText = await page.locator('#scenarios-results').textContent();
+  check('down-provider scenario D02 reroutes Groq-down to Gemini in the UI',
+    scenText.includes('D02') && scenText.includes('gemini-2.5-flash-lite'));
+  check('fallback scenario F01 shows the handover model in the UI',
+    scenText.includes('F01') && scenText.includes('gemini-2.5-flash-lite'));
+  check('paid scenario M02 shows the opted-in paid pick in the UI',
+    scenText.includes('M02') && scenText.includes('gpt-5'));
+  await page.click('#mode-jobs');
+  await page.waitForTimeout(300);
+  check('running scenarios wrote no jobs into the Jobs view', (await page.locator('#jobs-list .job-row').count()) === 0);
+  await page.click('#mode-route');
+  await page.waitForTimeout(300);
+
   // Desktop: no overflow at 1280px.
   const desk = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await desk.goto(BASE + '/', { waitUntil: 'networkidle' });

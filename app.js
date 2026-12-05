@@ -4,6 +4,7 @@
 import { route, routeModel, MODELS, getModel, estimateCost, estimateLatency, swipeDirection } from './router.js?v=__BUILD_SHA__';
 import { WORKFLOW_TEMPLATES, getTemplate, buildCustomChain, previewWorkflow, runWorkflow, runTask, exportLogJSON } from './orchestrate.js?v=__BUILD_SHA__';
 import { addJob, readJobs, clearJobs, jobTotals, migrateLegacyHistory } from './jobs.js?v=__BUILD_SHA__';
+import { runScenarios, SCENARIOS } from './scenarios.js?v=__BUILD_SHA__';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -580,10 +581,12 @@ function setMode(m) {
   $('#mode-route').classList.toggle('selected', m === 'route');
   $('#mode-workflows').classList.toggle('selected', m === 'workflows');
   $('#mode-jobs').classList.toggle('selected', m === 'jobs');
+  $('#mode-scenarios').classList.toggle('selected', m === 'scenarios');
   $('#steps').classList.toggle('hidden', m !== 'route');
   $('.stepper').classList.toggle('hidden', m !== 'route');
   $('#workflows').classList.toggle('hidden', m !== 'workflows');
   $('#jobs').classList.toggle('hidden', m !== 'jobs');
+  $('#scenarios').classList.toggle('hidden', m !== 'scenarios');
   window.scrollTo({ top: 0 });
   if (m === 'workflows') renderWorkflowPreview();
   if (m === 'jobs') renderJobs();
@@ -591,6 +594,7 @@ function setMode(m) {
 $('#mode-route').addEventListener('click', () => setMode('route'));
 $('#mode-workflows').addEventListener('click', () => setMode('workflows'));
 $('#mode-jobs').addEventListener('click', () => setMode('jobs'));
+$('#mode-scenarios').addEventListener('click', () => setMode('scenarios'));
 
 function currentWorkflowDef() {
   if (wfState.templateId === 'custom') {
@@ -858,6 +862,40 @@ $('#btn-clear-jobs').addEventListener('click', () => {
   renderJobs();
   renderHistory();
 });
+
+// ---------- scenarios mode ----------
+// One tap runs the whole routing battery (scenarios.js) in the page:
+// simulated only, no keys, no spending. Running scenarios never writes
+// a job, never touches keys or history — the runner is pure routing
+// logic with mocked health and injected failures.
+let scenariosRunning = false;
+async function runScenariosUI() {
+  if (scenariosRunning) return;
+  scenariosRunning = true;
+  const btn = $('#btn-scenarios-run');
+  btn.disabled = true;
+  $('#scenarios-status').textContent = `Running ${SCENARIOS.length} scenarios…`;
+  $('#scenarios-summary').classList.add('hidden');
+  $('#scenarios-results').innerHTML = '';
+  const report = await runScenarios();
+  scenariosRunning = false;
+  btn.disabled = false;
+  $('#scenarios-status').textContent = report.failed === 0
+    ? `All ${report.passed} scenarios passed.`
+    : `${report.failed} of ${report.total} scenarios failed — see below.`;
+  const sum = $('#scenarios-summary');
+  sum.classList.remove('hidden');
+  sum.innerHTML = `<span><b>${report.passed}/${report.total} passed</b></span><span>${report.failed} failed</span>`;
+  $('#scenarios-results').innerHTML = report.results.map((r) => `
+    <div class="wf-step${r.pass ? '' : ' failed'}">
+      <div class="wf-step-head"><b>${esc(r.id)} — ${esc(r.name)}</b>
+        <span class="${r.pass ? 'scen-badge-pass' : 'scen-badge-fail'}">${r.pass ? '✓ PASS' : '✗ FAIL'}</span></div>
+      <div class="wf-step-meta">${esc(r.group)} · model: ${esc(r.model || '—')} · cost: ${r.costUsd == null ? '—' : '$' + r.costUsd.toFixed(5)}${r.chain?.length ? ` · chain: ${esc(r.chain.join(' → '))}` : ''}</div>
+      ${r.pass ? '' : `<div class="wf-step-out">Expected: ${esc(r.expected)}\nGot: ${esc(r.actual)}</div>`}
+      ${r.detail ? `<div class="wf-step-why">${esc(r.detail)}</div>` : ''}
+    </div>`).join('');
+}
+$('#btn-scenarios-run').addEventListener('click', runScenariosUI);
 
 // ---------- boot ----------
 $('#f-prompt').value = INITIAL_PROMPT;

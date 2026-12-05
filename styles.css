@@ -140,6 +140,9 @@ textarea { resize: vertical; min-height: 76px; }
 .wf-step .wf-step-out img { max-width: 100%; border-radius: 8px; display: block; }
 .wf-step.skipped { opacity: .65; }
 .wf-step.failed { border-color: var(--bad); }
+/* Scenario rows reuse .wf-step; the pass/fail pill is the only new bit. */
+.scen-badge-pass { background: #123f2a; color: #7ddba3; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 8px; }
+.scen-badge-fail { background: #4a1d1d; color: var(--bad); font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 8px; }
 .wf-step .wf-badge { font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 8px; background: var(--surface2); color: var(--muted); }
 .wf-step .wf-badge.sim { background: #1e3a5f; color: var(--accent); }
 .wf-step .wf-badge.fail { background: #4a1d1d; color: var(--bad); }

@@ -263,6 +263,37 @@ try {
   } catch { /* timed out — the probe hung */ }
   check('stalled health probe fails fast (unreachable text within ~12s, not a hang)', unreachableInTime);
   await ctxSlow.close();
+  // Dec 5 scenarios battery: the Scenarios mode runs all 36 scenarios
+  // green on production, including the deliberately-down provider case
+  // (D02: Groq down reroutes translate to Gemini) — all simulated, no
+  // keys, and it must not write jobs into the Jobs view.
+  await page.click('#mode-scenarios');
+  await page.waitForTimeout(400);
+  check('scenarios mode opens live', await page.locator('#scenarios').isVisible());
+  await page.click('#btn-scenarios-run');
+  let scenDone = false;
+  try {
+    await page.waitForFunction(
+      () => (document.querySelector('#scenarios-status')?.textContent || '').includes('passed'),
+      { timeout: 30000 });
+    scenDone = true;
+  } catch { /* timed out — the battery did not finish */ }
+  check('scenarios battery finishes live', scenDone);
+  check('scenarios battery is 36/36 passed live', (await page.locator('#scenarios-summary').textContent()).includes('36/36 passed'));
+  check('scenarios table lists 36 rows live, none failed', (await page.locator('#scenarios-results .wf-step').count()) === 36
+    && (await page.locator('#scenarios-results .scen-badge-fail').count()) === 0);
+  const scenLive = await page.locator('#scenarios-results').textContent();
+  check('down-provider scenario D02 reroutes Groq-down to Gemini live', scenLive.includes('D02') && scenLive.includes('gemini-2.5-flash-lite'));
+  await page.click('#mode-jobs');
+  await page.waitForTimeout(400);
+  check('scenarios wrote no jobs live', (await page.locator('#jobs-list .job-row').count()) === 0);
+  await page.click('#mode-route');
+  await page.waitForTimeout(300);
+  check('single-route flow still picks Groq gpt-oss-120b for Translate live', await (async () => {
+    await page.click('[data-goto="2"]');
+    await page.waitForTimeout(500);
+    return (await page.locator('#route-model').textContent()).includes('gpt-oss-120b');
+  })());
   // Desktop live.
   const desk = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await desk.goto(BASE + '/', { waitUntil: 'networkidle' });
