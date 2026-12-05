@@ -14,6 +14,9 @@
      import { route, MODELS, PRICING, score } from './router.js';
      const r = route({ type: 'translate', prompt: 'Hello', targetLanguage: 'es' }, {});
      // r.model, r.fallbackChain, r.reasons, r.costEstimate, r.receipt
+   A user override goes through routeModel(id, task, opts): same shape,
+   the forced model leads the chain, and all four reasons are re-derived
+   from the forced pick (never the router's original pick).
 */
 
 export const TASK_TYPES = ['chat', 'code', 'translate', 'summarise', 'reason', 'image', 'voice'];
@@ -245,6 +248,63 @@ function qualityTier(q) {
 }
 
 /**
+ * buildReasons(pick, task, health, skippedDown, overridden) — the four
+ * plain-sentences reasons, always derived from the CURRENT pick. This is
+ * the one place the wording lives, so an override re-derives every
+ * reason from the new pick instead of inheriting the router's pick.
+ * When overridden=true the wording says so plainly: the cost sentence
+ * must never claim the user's chosen model is "the cheapest that meets
+ * the quality bar" — that claim belongs to the router's pick only.
+ */
+function buildReasons(pick, task, health, skippedDown, overridden = false) {
+  const type = task.type;
+  const q = pick.quality[type];
+  const cost = estimateCost(pick, task);
+  const healthState = health[pick.provider] || 'unknown';
+  const voiceNeed = type === 'voice' ? (task.needs === 'tts' ? 'tts' : 'stt') : null;
+  const reasons = {
+    uptime: healthState === 'up'
+      ? overridden
+        ? `${pick.provider} is up (last health check passed).`
+        : `${pick.provider} is up (last health check passed), so it stays in the running.`
+      : healthState === 'down'
+        ? `${pick.provider} was down, so it was skipped — this pick is the next healthy one.`
+        : overridden
+          ? `${pick.provider} health is unknown (probe unreachable or not run yet) — health never blocks a route.`
+          : `${pick.provider} health is unknown (probe unreachable or not run yet) — routing went ahead on cost and quality, never blocked by health.`,
+    cost: cost.amount === 0
+      ? overridden
+        ? `${pick.label} costs $0 for this call — free tier.`
+        : `${pick.label} costs $0 for this call — free tier, so it beats every paid option on price.`
+      : overridden
+        ? `${pick.label} costs about $${cost.amount.toFixed(5)} for this call (${cost.note}).`
+        : `${pick.label} costs about $${cost.amount.toFixed(5)} for this call (${cost.note}). Free options were checked first; this is the cheapest that still meets the quality bar.`,
+    quality: `${pick.label} scores ${q}/5 for ${type} — ${qualityTier(q)} for this kind of work. What is best for ${type} is not best for every task, so quality is judged per task type.`,
+    type: `This is a ${type} task${type === 'translate' && task.targetLanguage ? ` into ${task.targetLanguage}` : ''}${voiceNeed ? ` (${voiceNeed === 'stt' ? 'speech to text' : 'text to speech'})` : ''}. ${pick.label} is built for ${type}${voiceNeed ? ` (${voiceNeed})` : ''}.`,
+  };
+  if (skippedDown.length) {
+    reasons.uptime += ` Skipped down: ${skippedDown.join(', ')}.`;
+  }
+  if (pick.paid) {
+    reasons.cost = `PAID model, chosen only because you opted in (allowPaid). ${pick.label} costs about $${cost.amount.toFixed(5)} for this call.`;
+  }
+  return reasons;
+}
+
+function buildReceipt(pick, task, reasons, chain, cost, latency, prefix = '') {
+  const lines = [
+    `Why ${pick.label} (${pick.provider}) for this ${task.type} task:`,
+    `• Uptime — ${reasons.uptime}`,
+    `• Cost — ${reasons.cost}`,
+    `• Quality — ${reasons.quality}`,
+    `• Type — ${reasons.type}`,
+    `Fallback chain: ${chain.join(' → ')}. If ${pick.label} fails, the next model takes over automatically — no dropped turn.`,
+    `Estimated cost ${cost.note}; estimated latency ${latency.note}.`,
+  ];
+  return (prefix ? prefix + '\n' : '') + lines.join('\n');
+}
+
+/**
  * route(task, opts) — the one routing API.
  * task: { type, prompt, targetLanguage?, needs? }  (needs: 'stt'|'tts' for voice)
  * opts: { allowPaid?, health?, prefer? }
@@ -321,38 +381,11 @@ export function route(task = {}, opts = {}) {
   const q = pick.quality[type];
   const cost = estimateCost(pick, task);
   const latency = estimateLatency(pick, task);
-  const healthState = health[pick.provider] || 'unknown';
   const skippedDown = MODELS.filter((m) => m.kinds.includes(type)
     && health[m.provider] === 'down').map((m) => m.label);
 
-  const reasons = {
-    uptime: healthState === 'up'
-      ? `${pick.provider} is up (last health check passed), so it stays in the running.`
-      : healthState === 'down'
-        ? `${pick.provider} was down, so it was skipped — this pick is the next healthy one.`
-        : `${pick.provider} health is unknown (probe unreachable or not run yet) — routing went ahead on cost and quality, never blocked by health.`,
-    cost: cost.amount === 0
-      ? `${pick.label} costs $0 for this call — free tier, so it beats every paid option on price.`
-      : `${pick.label} costs about $${cost.amount.toFixed(5)} for this call (${cost.note}). Free options were checked first; this is the cheapest that still meets the quality bar.`,
-    quality: `${pick.label} scores ${q}/5 for ${type} — ${qualityTier(q)} for this kind of work. What is best for ${type} is not best for every task, so quality is judged per task type.`,
-    type: `This is a ${type} task${type === 'translate' && task.targetLanguage ? ` into ${task.targetLanguage}` : ''}${voiceNeed ? ` (${voiceNeed === 'stt' ? 'speech to text' : 'text to speech'})` : ''}. ${pick.label} is built for ${type}${voiceNeed ? ` (${voiceNeed})` : ''}.`,
-  };
-  if (skippedDown.length) {
-    reasons.uptime += ` Skipped down: ${skippedDown.join(', ')}.`;
-  }
-  if (pick.paid) {
-    reasons.cost = `PAID model, chosen only because you opted in (allowPaid). ${pick.label} costs about $${cost.amount.toFixed(5)} for this call.`;
-  }
-
-  const receipt = [
-    `Why ${pick.label} (${pick.provider}) for this ${type} task:`,
-    `• Uptime — ${reasons.uptime}`,
-    `• Cost — ${reasons.cost}`,
-    `• Quality — ${reasons.quality}`,
-    `• Type — ${reasons.type}`,
-    `Fallback chain: ${chain.join(' → ')}. If ${pick.label} fails, the next model takes over automatically — no dropped turn.`,
-    `Estimated cost ${cost.note}; estimated latency ${latency.note}.`,
-  ].join('\n');
+  const reasons = buildReasons(pick, normTask, health, skippedDown);
+  const receipt = buildReceipt(pick, normTask, reasons, chain, cost, latency);
 
   return {
     model: pick.id,
@@ -363,6 +396,56 @@ export function route(task = {}, opts = {}) {
     latencyEstimate: latency,
     qualityTier: qualityTier(q),
     receipt,
+  };
+}
+
+/**
+ * routeModel(modelId, task, opts) — route with a forced pick (user
+ * override). Same shape as route(), but the forced model leads the chain
+ * and ALL FOUR reasons are re-derived from it via buildReasons(..., true):
+ * uptime, cost, quality and type all name the model actually picked,
+ * never the router's original pick. Returns null when the forced model
+ * cannot do this task (wrong kind, provider down, paid without opt-in,
+ * unknown id) — the caller then clears the override and falls back to
+ * route(). Result carries overridden: true.
+ */
+export function routeModel(modelId, task = {}, opts = {}) {
+  const type = TASK_TYPES.includes(task.type) ? task.type : 'chat';
+  const normTask = { ...task, type };
+  const model = getModel(modelId);
+  if (!model) return null;
+  const health = opts.health || {};
+  const allowPaid = opts.allowPaid === true;
+  const voiceNeed = type === 'voice' ? (task.needs === 'tts' ? 'tts' : 'stt') : null;
+  // Same eligibility gates as route(): a forced model that cannot do the
+  // work, is down, or is paid without opt-in is refused, not routed.
+  if (!model.kinds.includes(type)) return null;
+  if (voiceNeed && model.voiceKind !== voiceNeed) return null;
+  if (voiceNeed && !model.voiceKind) return null;
+  if (model.paid && !allowPaid) return null;
+  if (health[model.provider] === 'down') return null;
+  if ((model.quality?.[type] ?? 0) === 0) return null;
+
+  const base = route(normTask, opts);
+  if (!base.model) return null; // nothing routes at all for this task
+  const chain = [model.id, ...base.fallbackChain.filter((id) => id !== model.id)];
+  const cost = estimateCost(model, normTask);
+  const latency = estimateLatency(model, normTask);
+  const skippedDown = MODELS.filter((m) => m.kinds.includes(type)
+    && health[m.provider] === 'down').map((m) => m.label);
+  const reasons = buildReasons(model, normTask, health, skippedDown, true);
+  const receipt = buildReceipt(model, normTask, reasons, chain, cost, latency,
+    `Overridden by you: ${model.label} (${model.provider}) instead of the router's pick.`);
+  return {
+    model: model.id,
+    provider: model.provider,
+    fallbackChain: chain,
+    reasons,
+    costEstimate: cost,
+    latencyEstimate: latency,
+    qualityTier: qualityTier(model.quality[type]),
+    receipt,
+    overridden: true,
   };
 }
 
@@ -377,4 +460,4 @@ export function isDragEndClick(x0, y0, x1, y1) {
   return Math.hypot(x1 - x0, y1 - y0) > 30;
 }
 
-export default { MODELS, PRICING, PROVIDERS, TASK_TYPES, route, score, getModel, estimateCost, estimateLatency, estimateTokens, swipeDirection, isDragEndClick };
+export default { MODELS, PRICING, PROVIDERS, TASK_TYPES, route, routeModel, score, getModel, estimateCost, estimateLatency, estimateTokens, swipeDirection, isDragEndClick };

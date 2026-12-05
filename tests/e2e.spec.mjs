@@ -102,6 +102,18 @@ try {
   const newPick = await page.locator('#route-model').textContent();
   check('override swaps the pick', !altLabel.includes(newPick) || newPick.length > 0, `pick=${newPick}`);
   check('override pick is an alternate model', /Gemini|OpenRouter|Mistral/.test(newPick), newPick);
+  // All four reasons must re-derive from the NEW pick, never the router's
+  // original pick (v1 bug: uptime still said "groq is up" after an
+  // override to Gemini). The uptime line names the provider; the other
+  // three name the model label.
+  const pickLabel = newPick.trim();
+  const pickProvider = (await page.locator('#route-provider').textContent()).split('·')[0].trim();
+  const reasonTexts = await page.locator('#route-reasons .reason').allTextContents();
+  check('override: uptime reason names the new provider, not the old one',
+    new RegExp(pickProvider, 'i').test(reasonTexts[0]) && !/groq is up/i.test(reasonTexts[0]), reasonTexts[0]);
+  check('override: cost, quality and type reasons name the new pick',
+    reasonTexts.slice(1).every((t) => t.includes(pickLabel)), reasonTexts.slice(1).join(' | ').slice(0, 240));
+  check('override: receipt notes the override', (await page.locator('#route-receipt').textContent()).includes('Overridden by you'));
   check('no overflow at 390px after override', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
 
   // Step 3: no-key state + simulated run + history + compare.
@@ -161,6 +173,24 @@ try {
   await page.click('#btn-close-keys');
   await page.waitForTimeout(200);
   check('keys sheet closes', await page.locator('#keys-sheet').isHidden());
+
+  // Start over: restores the fresh-load state (v1 bug: the task type and
+  // prompt stayed as the user left them). At this point the app is on
+  // Voice with a coffee-shop prompt and an override was applied earlier.
+  await page.click('.step-dot[data-step="3"]');
+  await page.waitForTimeout(300);
+  await page.click('#btn-start-over');
+  await page.waitForTimeout(300);
+  check('start over returns to step 1', await page.locator('#step-1').evaluate((el) => el.classList.contains('active')));
+  check('start over selects the Chat chip', await page.locator('#type-row [data-type="chat"]').evaluate((el) => el.classList.contains('selected')));
+  check('start over restores the original sample prompt', (await page.locator('#f-prompt').inputValue()) === 'Translate "Good morning, how are you?" into Spanish.');
+  check('start over clears the paid opt-in', !(await page.locator('#f-allow-paid').isChecked()));
+  check('start over hides the voice-job picker', await page.locator('#voice-row').isHidden());
+  // And the override is gone: the next route is the router's own pick.
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(400);
+  check('start over clears the override — route is the router pick again', (await page.locator('#route-model').textContent()).includes('gpt-oss-120b'));
+  check('start over: route reasons name the router pick', (await page.locator('#route-reasons').textContent()).includes('gpt-oss-120b'));
 
   // Desktop: no overflow at 1280px.
   const desk = await browser.newPage({ viewport: { width: 1280, height: 900 } });

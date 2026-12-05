@@ -1,7 +1,7 @@
 /* Model Router demo app — 3-step UI over router.js.
    Keys: BYOK only, localStorage, never sent anywhere except the provider
    the user chose. No key is needed to see a route. */
-import { route, MODELS, getModel, estimateCost, estimateLatency, swipeDirection } from './router.js';
+import { route, routeModel, MODELS, getModel, estimateCost, estimateLatency, swipeDirection } from './router.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -19,6 +19,8 @@ const KEY_PROVIDERS = [
   { id: 'mistral', label: 'Mistral', hint: 'Mistral key' },
   { id: 'google-tts', label: 'Google Cloud TTS', hint: 'Google Cloud key (same as Gemini)' },
 ];
+
+const INITIAL_PROMPT = 'Translate "Good morning, how are you?" into Spanish.';
 
 const state = {
   type: 'translate',
@@ -144,27 +146,20 @@ function currentTask() {
 }
 
 function computeRoute() {
-  const r = route(currentTask(), { allowPaid: state.allowPaid, health: state.health, prefer: state.prefer });
+  const task = currentTask();
+  const opts = { allowPaid: state.allowPaid, health: state.health, prefer: state.prefer };
   if (state.override) {
-    const m = getModel(state.override);
-    if (m && r.fallbackChain.includes(state.override)) {
-      // Rebuild the result around the override, keeping the same chain.
-      const rest = r.fallbackChain.filter((id) => id !== state.override);
-      const over = route(currentTask(), { allowPaid: state.allowPaid, health: state.health, prefer: state.prefer });
-      const cost = estimateCost(m, currentTask());
-      const lat = estimateLatency(m, currentTask());
-      return {
-        ...over, model: m.id, provider: m.provider,
-        fallbackChain: [m.id, ...rest],
-        costEstimate: cost, latencyEstimate: lat,
-        qualityTier: m.quality[state.type] >= 5 ? 'best' : m.quality[state.type] >= 4 ? 'great' : m.quality[state.type] >= 3 ? 'good' : 'basic',
-        receipt: `Overridden by you: ${m.label} (${m.provider}) instead of the router's pick.\n${over.receipt}`,
-        reasons: { ...over.reasons, type: `You overrode the router's pick and chose ${m.label} for this ${state.type} task.` },
-      };
-    }
+    // routeModel() re-derives ALL FOUR reasons from the forced pick, so
+    // the uptime/cost/quality/type lines name the model actually picked,
+    // never the router's original pick (v1 bug: the spread kept the old
+    // reasons and only the type line was rewritten).
+    const over = routeModel(state.override, task, opts);
+    if (over) return over;
+    // Forced model no longer eligible (e.g. its provider went down) —
+    // drop the override and fall back to the router's pick.
     state.override = null;
   }
-  return r;
+  return route(task, opts);
 }
 
 function renderRoute() {
@@ -252,7 +247,36 @@ function renderHistory() {
     : '<p class="muted small">No runs yet. Routes you run show up here with cost and latency.</p>';
 }
 $('#btn-clear-history').addEventListener('click', () => { saveJSON(LS_HISTORY, []); renderHistory(); });
-$('#btn-start-over').addEventListener('click', () => { state.override = null; gotoStep(1); });
+// Start over restores the exact fresh-load state: the Chat chip selected
+// (the HTML default), the original sample prompt, Step 1, no override,
+// prefer Best, paid opt-in off. Fresh load boots with state.type
+// 'translate' — the sample prompt IS a translate prompt, and the sample
+// strip's "tap Next" flow routes translate → Groq — so the reset keeps
+// state.type 'translate' too: after Start over, tapping Next gives the
+// same route a fresh load gives. (The Chat chip vs translate state
+// mismatch is a v1 quirk, faithfully reproduced here, not papered over:
+// fixing the boot chip to Translate is a separate one-line decision.)
+function resetToInitial() {
+  state.type = 'translate';
+  state.prompt = INITIAL_PROMPT;
+  state.lang = 'Spanish';
+  state.voiceNeed = 'stt';
+  state.prefer = 'best';
+  state.allowPaid = false;
+  state.override = null;
+  state.current = null;
+  $('#f-prompt').value = INITIAL_PROMPT;
+  $('#f-lang').value = 'Spanish';
+  $('#f-voice-need').value = 'stt';
+  $('#f-allow-paid').checked = false;
+  $$('#type-row .chip').forEach((x) => x.classList.toggle('selected', x.dataset.type === 'chat'));
+  $$('#prefer-row .chip').forEach((x) => x.classList.toggle('selected', x.dataset.prefer === 'best'));
+  $('#lang-row').classList.remove('hidden');
+  $('#voice-row').classList.add('hidden');
+  $('#sample-text').classList.add('hidden');
+  gotoStep(1);
+}
+$('#btn-start-over').addEventListener('click', resetToInitial);
 
 // --- real provider calls (direct browser fetch, BYOK) ---
 async function callModel(model, task, key) {
@@ -453,7 +477,7 @@ $('#btn-health').addEventListener('click', async () => {
 });
 
 // ---------- boot ----------
-$('#f-prompt').value = 'Translate "Good morning, how are you?" into Spanish.';
-state.prompt = $('#f-prompt').value;
+$('#f-prompt').value = INITIAL_PROMPT;
+state.prompt = INITIAL_PROMPT;
 refreshHealth();
 renderHistory();

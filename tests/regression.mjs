@@ -1,7 +1,7 @@
 /* Model Router node regression — pure-logic checks on router.js.
    Run: node tests/regression.mjs  (exit 0 = green) */
 import R from '../router.js';
-const { route, score, MODELS, PRICING, getModel, estimateCost, estimateLatency, estimateTokens, swipeDirection, isDragEndClick } = R;
+const { route, routeModel, score, MODELS, PRICING, getModel, estimateCost, estimateLatency, estimateTokens, swipeDirection, isDragEndClick } = R;
 
 let failures = 0, count = 0;
 function check(name, ok, extra = '') {
@@ -135,6 +135,37 @@ check('translate receipt names the target language',
   /Spanish/.test(route({ type: 'translate', prompt: 'hi', targetLanguage: 'Spanish' }, {}).receipt));
 check('unknown type falls back to chat, not a crash',
   route({ type: 'dance', prompt: 'hi' }, {}).model !== null);
+
+// ---- routeModel() override: all four reasons re-derive from the pick ----
+const healthUp = { gemini: 'up', groq: 'up', openrouter: 'up', mistral: 'up' };
+const over = routeModel('gemini-2.5-flash-lite', { type: 'translate', prompt: 'Hello', targetLanguage: 'Spanish' }, { health: healthUp });
+check('routeModel override picks the forced model', over && over.model === 'gemini-2.5-flash-lite', over && over.model);
+check('routeModel marks the result overridden', over && over.overridden === true);
+check('routeModel chain starts with the forced model', over && over.fallbackChain[0] === 'gemini-2.5-flash-lite');
+check('routeModel chain still contains the router pick', over && over.fallbackChain.includes('gpt-oss-120b'));
+check('routeModel chain has no duplicates', over && new Set(over.fallbackChain).size === over.fallbackChain.length);
+check('routeModel uptime reason names the new pick, not the old one',
+  over && /gemini is up/.test(over.reasons.uptime) && !/groq/.test(over.reasons.uptime), over && over.reasons.uptime);
+check('routeModel cost reason names the new pick',
+  over && /Gemini 2\.5 Flash-Lite costs/.test(over.reasons.cost), over && over.reasons.cost);
+check('routeModel quality reason names the new pick',
+  over && /Gemini 2\.5 Flash-Lite scores/.test(over.reasons.quality), over && over.reasons.quality);
+check('routeModel type reason names the new pick',
+  over && /Gemini 2\.5 Flash-Lite is built for translate/.test(over.reasons.type), over && over.reasons.type);
+check('routeModel receipt notes the override and the chain',
+  over && /Overridden by you/.test(over.receipt) && /Fallback chain/.test(over.receipt));
+check('routeModel cost/latency come from the forced model',
+  over && Math.abs(over.costEstimate.amount - estimateCost(getModel('gemini-2.5-flash-lite'), { type: 'translate', prompt: 'Hello' }).amount) < 1e-12
+  && over.latencyEstimate.ms === estimateLatency(getModel('gemini-2.5-flash-lite'), { type: 'translate', prompt: 'Hello' }).ms);
+check('routeModel unknown id returns null', routeModel('nope', { type: 'chat', prompt: 'hi' }, {}) === null);
+check('routeModel wrong-kind model returns null', routeModel('flux-schnell', { type: 'translate', prompt: 'hi' }, {}) === null);
+check('routeModel down-provider model returns null', routeModel('gemini-2.5-flash-lite', { type: 'translate', prompt: 'hi' }, { health: { gemini: 'down' } }) === null);
+check('routeModel paid model returns null unless allowPaid', routeModel('gpt-5', { type: 'chat', prompt: 'hi' }, {}) === null
+  && routeModel('gpt-5', { type: 'chat', prompt: 'hi' }, { allowPaid: true })?.model === 'gpt-5');
+check('routeModel voice tts override names the model in the type reason',
+  /Orpheus/.test(routeModel('orpheus-v1', { type: 'voice', prompt: 'Hello', needs: 'tts' }, {}).reasons.type));
+check('routeModel unknown health still re-derives the uptime reason from the pick',
+  /gemini/.test(routeModel('gemini-2.5-flash-lite', { type: 'translate', prompt: 'Hello' }, {}).reasons.uptime));
 
 // ---- swipe helpers ----
 check('swipeDirection left', swipeDirection(-120, 0) === -1);

@@ -57,6 +57,23 @@ estimateCost(model, task);          // { amount, currency, unit, note }
 estimateLatency(model, task);       // { ms, note }
 ```
 
+## User override — `routeModel()`
+
+```js
+import { routeModel } from './router.js';
+
+// The user taps an alternate instead of the router's pick:
+const r = routeModel('gemini-2.5-flash-lite',
+  { type: 'translate', prompt: text, targetLanguage: 'es' }, { health });
+// r.model -> 'gemini-2.5-flash-lite', leading the same fallback chain.
+// r.reasons -> all four re-derived from the forced pick: uptime, cost,
+//   quality and type all name Gemini, never the router's original pick.
+// r.overridden -> true; r.receipt starts "Overridden by you: …".
+// Returns null when the forced model cannot do the task (wrong kind,
+// provider down, paid without opt-in) — then clear the override and
+// fall back to route().
+```
+
 ## Copy-paste per app
 
 ### JusTalk — translate (Groq path, proven)

@@ -83,7 +83,12 @@ untested live flow is unfinished work.
 12. Step 3 with NO key: route displays, "add a key" state is plain, app
     never crashes; simulated run shows a result + measured cost/latency
     and logs to history.
-13. Override works: tapping an alternate swaps the pick and the chain.
+13. Override works: tapping an alternate swaps the pick and the chain;
+    all four reasons re-derive from the new pick — uptime, cost, quality
+    and type all name it, never the router's original pick (Dec 5 fix:
+    `routeModel()` in router.js is the one place override reasons are
+    built; the app never spreads a stale result). The receipt notes
+    "Overridden by you".
 14. Compare mode renders two models side by side for the same prompt.
 15. History logs a run with cost + latency; Clear empties it.
 16. Swipe works with pointer (mouse) between steps; drags starting on
@@ -94,15 +99,21 @@ untested live flow is unfinished work.
 18. No console/page errors during the full flow.
 19. No key is ever in the repo, and no real model call is burned by the
     smoke checks (validation / wrong-method responses only).
+20. Start over restores the fresh-load state: Chat chip selected, original
+    sample prompt, Step 1, no override, prefer Best, paid opt-in off
+    (Dec 5 fix: `resetToInitial()` in app.js). The next route after
+    Start over is the router's own pick again.
 
 ## Regression gate
 
-- `node tests/regression.mjs` — 89 pure-logic checks (catalogue, routing
+- `node tests/regression.mjs` — 106 pure-logic checks (catalogue, routing
   picks, paid exclusion, fallback chain order, health-down skip, score(),
-  price math, receipt contents, swipe helpers).
-- `node tests/e2e.spec.mjs` — headless-Chromium checks at 390px (full user
-  flows: 3 steps, route with no key, override, compare, history, swipe
-  mouse, no overflow, no page errors) plus desktop checks.
+  price math, receipt contents, `routeModel()` override re-derivation,
+  swipe helpers).
+- `node tests/e2e.spec.mjs` — 45 headless-Chromium checks at 390px (full
+  user flows: 3 steps, route with no key, override reasons, Start over
+  reset, compare, history, swipe mouse, no overflow, no page errors)
+  plus desktop checks.
 - `node tests/smoke-live.mjs` — live production checks (homepage + assets
   200, `/api/health` answers with per-provider statuses, no real model
   calls burned).

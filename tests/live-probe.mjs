@@ -48,6 +48,17 @@ try {
   await page.locator('#alternates [data-override]').first().click();
   await page.waitForTimeout(300);
   check('override works live', /Gemini|OpenRouter|Mistral/.test(await page.locator('#route-model').textContent()));
+  // All four reasons must re-derive from the NEW pick, never the router's
+  // original pick (v1 bug: uptime still said "groq is up" after an
+  // override to Gemini).
+  const pickLabel = (await page.locator('#route-model').textContent()).trim();
+  const pickProvider = (await page.locator('#route-provider').textContent()).split('·')[0].trim();
+  const reasonTexts = await page.locator('#route-reasons .reason').allTextContents();
+  check('override live: uptime reason names the new provider, not the old one',
+    new RegExp(pickProvider, 'i').test(reasonTexts[0]) && !/groq is up/i.test(reasonTexts[0]), reasonTexts[0]);
+  check('override live: cost, quality and type reasons name the new pick',
+    reasonTexts.slice(1).every((t) => t.includes(pickLabel)), reasonTexts.slice(1).join(' | ').slice(0, 240));
+  check('override live: receipt notes the override', (await page.locator('#route-receipt').textContent()).includes('Overridden by you'));
   // Step 3: no-key state, simulated run, history, compare.
   await page.click('[data-goto="3"]');
   await page.waitForTimeout(500);
@@ -75,6 +86,18 @@ try {
   await page.waitForTimeout(300);
   check('keys sheet live with 5 provider fields', (await page.locator('#key-fields .key-row').count()) === 5);
   await page.click('#btn-close-keys');
+  // Start over live: restores the fresh-load state (v1 bug: task type and
+  // prompt stayed as the user left them).
+  await page.click('.step-dot[data-step="3"]');
+  await page.waitForTimeout(300);
+  await page.click('#btn-start-over');
+  await page.waitForTimeout(300);
+  check('start over live returns to step 1', await page.locator('#step-1').evaluate((el) => el.classList.contains('active')));
+  check('start over live selects the Chat chip', await page.locator('#type-row [data-type="chat"]').evaluate((el) => el.classList.contains('selected')));
+  check('start over live restores the original sample prompt', (await page.locator('#f-prompt').inputValue()) === 'Translate "Good morning, how are you?" into Spanish.');
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(500);
+  check('start over live clears the override — route is the router pick again', (await page.locator('#route-model').textContent()).includes('gpt-oss-120b'));
   // /api/health live via the page's own fetch (same origin).
   const health = await page.evaluate(async () => {
     const r = await fetch('/api/health');
