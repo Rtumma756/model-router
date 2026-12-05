@@ -333,14 +333,17 @@ untested live flow is unfinished work.
   code routes to Tinsel, planning never picks Tinsel, bulk code routes
   to Nemotron, compare lists the three new models)
   plus desktop checks.
-- `node tests/smoke-live.mjs` — 34 live production checks (homepage + assets
+- `node tests/smoke-live.mjs` — 40 live production checks (homepage + assets
   200, `/api/health` answers with per-provider statuses, no real model
   calls burned; cache-busting `?v=<sha>` on app.js + styles.css, build
   SHA meta agrees with version.json, stale-version banner markup,
   served app.js aborts a stalled health probe and guards the legacy
   migration at boot; served styles.css carries no spin animation;
-  served scenarios.js 200 + Scenarios chip + app.js imports it).
-- `node tests/live-probe.mjs` — 71 headless-Chromium UI checks against
+  served scenarios.js 200 + Scenarios chip + app.js imports it;
+  served usage.js 200 + allowance API; served router.js carries the
+  three new models with freeLimits + the role gate; homepage has the
+  usage table + reset control; served app.js imports usage.js).
+- `node tests/live-probe.mjs` — 83 headless-Chromium UI checks against
   production (needs `node tests/proxy-relay.mjs` running first for egress):
   3 steps, route with no key, override, compare, history, swipe, health,
   boot-chip agreement, voice-picker TTS routing, Workflows mode
@@ -352,10 +355,15 @@ untested live flow is unfinished work.
   live build SHA agreement + `?v=` asset
   URLs + banner hidden on the current build; seeded corrupt legacy
   history boots and opens Jobs with the migrated run; a stalled health
-  probe fails fast into the unreachable path; Scenarios mode runs all 36
+  probe fails fast into the unreachable path; Scenarios mode runs all 42
   green live, down-provider scenario D02 reroutes in the UI, running
   scenarios writes no jobs live, single-route flow still picks Groq
-  gpt-oss-120b for Translate live).
+  gpt-oss-120b for Translate live; free-tier limits — usage table lists
+  the three new models with limits + caveats, architecture routes to
+  Gemini 3.8 Flash, +1 use × 20 reroutes the exhausted cap to Nemotron
+  with the cap named in the reasons, reset restores Gemini, small-edit
+  code routes to Tinsel, planning never picks Tinsel, and the demo is
+  left clean (usage reset, jobs cleared)).
 - Deploy note: `scripts/deploy-vercel.mjs` uploads files over 32KB with
   `upload_file` (by sha) instead of inlining them — a single inlined
   `--arguments-json` trips the 128KB argv cap (`spawn E2BIG`). Files over
