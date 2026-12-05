@@ -12,16 +12,24 @@
        fallback chain takes over automatically — no dropped turn.
      - branch: choose the next step by a simple rule on the workflow
        input or the previous step's output.
+   A single call is a workflow with ONE step — runTask() builds that
+   def and hands it to the same runWorkflow() executor, so a single
+   call and a chain share the routing, fallback, retry, cost/latency
+   receipt and run-log shape. That is the unified entry point:
+   runTask() for one call, runWorkflow() for a chain, one import.
    Execution is simulated by default (clearly labelled, no keys, no real
    calls). Real execution uses the caller's executor — in the demo app
    that is the existing BYOK key paths (callModel / callVoice).
    Usage:
-     import { previewWorkflow, runWorkflow, WORKFLOW_TEMPLATES } from './orchestrate.js';
+     import { previewWorkflow, runWorkflow, runTask, WORKFLOW_TEMPLATES } from './orchestrate.js';
      const p = previewWorkflow(WORKFLOW_TEMPLATES[0], { health });
      const log = await runWorkflow(WORKFLOW_TEMPLATES[0], { input: 'Hello', simulate: true });
+     const one = await runTask({ type: 'translate', prompt: 'Hello', targetLanguage: 'es' }, { simulate: true });
+     // runTask() is a one-step workflow through the same executor —
+     // same routing, fallback, receipt and log shape as runWorkflow().
 */
 
-import { route, getModel, estimateCost, estimateLatency, TASK_TYPES } from './router.js';
+import { route, routeModel, getModel, estimateCost, estimateLatency, TASK_TYPES } from './router.js';
 
 const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -270,11 +278,17 @@ function evalBranch(step, { input, prevOutput }) {
 /**
  * runWorkflow(def, opts) — execute the workflow, step by step.
  * opts: { input, health, allowPaid, prefer, targetLanguage,
- *   simulate (default true), executor, onStep, fast,
- *   simulateFailures: { stepId: attemptsToFail } (tests only) }
+ *   simulate (default true), executor, onStep, onAttempt, fast,
+ *   routeOverride, simulateFailures: { stepId: attemptsToFail } (tests only) }
  * executor({ step, model, task, attempt }) -> { kind, text?, dataUrl?, url? }
  *   or throws. Default executor simulates. A real executor is the
  *   caller's BYOK path (demo app: callModel / callVoice with stored keys).
+ * onStep(rec) fires after each step completes; onAttempt({ step, model,
+ *   attempt, error }) fires when one model in a step's chain fails and
+ *   the next one is tried. routeOverride is a pre-computed route()
+ *   result — it applies to the single step of a ONE-step workflow only
+ *   (runTask passes the route the user already saw, e.g. their
+ *   override pick); multi-step workflows always route per step.
  * Returns the run log: per-step results (model, receipt, measured
  * cost/latency, fallback notes) plus totals.
  */
@@ -301,6 +315,9 @@ export async function runWorkflow(def, opts = {}) {
   let prevOutput = '';
   let i = 0;
   const visited = new Set();
+  // A pre-computed route applies to the single step of a one-step
+  // workflow only — never to a multi-step chain.
+  const routeOverride = steps.length === 1 ? (opts.routeOverride || null) : null;
 
   while (i < steps.length) {
     const step = steps[i];
@@ -338,7 +355,7 @@ export async function runWorkflow(def, opts = {}) {
     }
 
     if (step.mode === 'parallel') {
-      const rec = await runParallelStep(step, { input, prevOutput, opts, simulate, executor, fast, failPlan, log });
+      const rec = await runParallelStep(step, { input, prevOutput, opts, simulate, executor, fast, failPlan, log, routeOverride });
       log.steps.push(rec);
       log.totals.stepsRun++;
       if (rec.status === 'failed') { log.status = 'failed'; break; }
@@ -348,7 +365,7 @@ export async function runWorkflow(def, opts = {}) {
       continue;
     }
 
-    const rec = await runSequenceStep(step, { input, prevOutput, opts, simulate, executor, fast, failPlan, log });
+    const rec = await runSequenceStep(step, { input, prevOutput, opts, simulate, executor, fast, failPlan, log, routeOverride });
     log.steps.push(rec);
     log.totals.stepsRun++;
     if (rec.status === 'failed') { log.status = 'failed'; break; }
@@ -364,9 +381,82 @@ export async function runWorkflow(def, opts = {}) {
   return log;
 }
 
-async function runSequenceStep(step, { input, prevOutput, opts, simulate, executor, fast, failPlan, log }) {
+/* ------------------------------------------------------------------ */
+/* runTask — a single call IS a one-step workflow                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * runTask(task, opts) — the unified single-call entry point.
+ * A single call is a workflow with one step: it goes through the SAME
+ * executor as runWorkflow(), so it gets the same per-step routing via
+ * route() / routeModel(), the same fallback chain (next model on
+ * failure — no dropped turn), the same measured cost/latency, and the
+ * same run-log shape. The log carries kind: 'single' (and the task
+ * itself) so the shared jobs record can tell it apart from a chain.
+ * opts: { health, allowPaid, prefer, override (model id — the user's
+ *   pick from the alternates), routeOverride (a route() result the
+ *   caller already displayed — wins over override), simulate (default
+ *   true), executor, onStep, onAttempt, fast, simulateFailures }.
+ * The executor is the caller's BYOK path; the default executor
+ * simulates (no keys, no real calls). STT steps keep their honest
+ * limit: a live mic recording belongs to the Single-route Run step —
+ * the app's real executor records there; a workflow executor that
+ * cannot record must throw a plain-words error, and the run stops
+ * at that step instead of failing silently.
+ * Returns the run log — same shape as runWorkflow().
+ */
+export async function runTask(task, opts = {}) {
+  const type = TASK_TYPES.includes(task?.type) ? task.type : 'chat';
+  const step = {
+    id: 'step-1',
+    label: opts.label || `${type[0].toUpperCase()}${type.slice(1)}`,
+    type,
+    inputFrom: 'input',
+  };
+  if (type === 'translate') step.targetLanguage = task.targetLanguage || opts.targetLanguage || 'Spanish';
+  if (type === 'voice') step.needs = task.needs || 'stt';
+  if (opts.prefer) step.prefer = opts.prefer;
+  const def = {
+    id: 'single',
+    name: opts.name || `Single ${type} call`,
+    blurb: 'One routed call — a workflow with a single step.',
+    inputLabel: 'Input',
+    inputPlaceholder: '',
+    inputDefault: task.prompt || '',
+    steps: [step],
+  };
+  const routeOpts = { allowPaid: opts.allowPaid, health: opts.health, prefer: opts.prefer || 'best' };
+  // Honour a user override exactly as the app's Step 2 does: the forced
+  // model leads the chain and all four reasons re-derive from it. A
+  // forced model that can no longer run (down, wrong kind, paid without
+  // opt-in) returns null here, and the run falls back to route(). The
+  // caller may also hand over the route it already displayed
+  // (opts.routeOverride) — that wins, so the run uses exactly the
+  // route the user saw.
+  const routeOverride = opts.routeOverride || (opts.override
+    ? routeModel(opts.override, { type, prompt: task.prompt || '', targetLanguage: step.targetLanguage, needs: step.needs }, routeOpts)
+    : null);
+  const log = await runWorkflow(def, {
+    input: task.prompt || '',
+    health: opts.health, allowPaid: opts.allowPaid, prefer: opts.prefer,
+    targetLanguage: step.targetLanguage, simulate: opts.simulate !== false,
+    executor: opts.executor, onStep: opts.onStep, onAttempt: opts.onAttempt,
+    fast: opts.fast, simulateFailures: opts.simulateFailures, routeOverride,
+  });
+  log.kind = 'single';
+  log.task = { type, prompt: task.prompt || '', targetLanguage: step.targetLanguage, needs: step.needs };
+  if (log.status === 'failed' && log.steps[0]?.note) {
+    // A single call has no "next step" — drop the workflow sentence.
+    log.steps[0].note = log.steps[0].note.replace(/\. The workflow stops here.*$/, '.');
+  }
+  return log;
+}
+
+async function runSequenceStep(step, { input, prevOutput, opts, simulate, executor, fast, failPlan, log, routeOverride }) {
   const task = stepTask(step, input, prevOutput, opts);
-  const r = route(task, { allowPaid: opts.allowPaid, health: opts.health, prefer: step.prefer || opts.prefer || 'best' });
+  // A one-step workflow may carry the route the user already saw (an
+  // override pick); everything else routes fresh, per step.
+  const r = routeOverride || route(task, { allowPaid: opts.allowPaid, health: opts.health, prefer: step.prefer || opts.prefer || 'best' });
   const rec = {
     id: step.id, label: step.label, type: step.type, mode: 'sequence',
     status: 'failed', simulated: simulate, route: r, model: null, provider: null,
@@ -403,6 +493,9 @@ async function runSequenceStep(step, { input, prevOutput, opts, simulate, execut
     } catch (e) {
       lastError = e;
       rec.fallback.tried.push(modelId);
+      // The caller may show the handover live ("Groq failed — trying
+      // Gemini…"); the log's fallback note covers it afterwards.
+      opts.onAttempt?.({ step, model, attempt, error: e });
     }
   }
   rec.latencyMs = Math.round(now() - t0);
@@ -410,12 +503,12 @@ async function runSequenceStep(step, { input, prevOutput, opts, simulate, execut
   return rec;
 }
 
-async function runParallelStep(step, { input, prevOutput, opts, simulate, executor, fast, failPlan, log }) {
+async function runParallelStep(step, { input, prevOutput, opts, simulate, executor, fast, failPlan, log, routeOverride }) {
   const legs = step.legs || [];
   const legResults = [];
   for (const leg of legs) {
     const legStep = { ...leg, inputFrom: step.inputFrom };
-    const rec = await runSequenceStep(legStep, { input, prevOutput, opts, simulate, executor, fast, failPlan, log });
+    const rec = await runSequenceStep(legStep, { input, prevOutput, opts, simulate, executor, fast, failPlan, log, routeOverride: null });
     legResults.push(rec);
   }
   const ok = legResults.filter((r) => r.status === 'completed');
@@ -496,6 +589,6 @@ export function formatLogText(log) {
 
 export default {
   WORKFLOW_TEMPLATES, getTemplate, buildCustomChain,
-  previewWorkflow, runWorkflow, workflowTotals, exportLogJSON, formatLogText,
+  previewWorkflow, runWorkflow, runTask, workflowTotals, exportLogJSON, formatLogText,
   truncateAtWord,
 };

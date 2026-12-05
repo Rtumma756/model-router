@@ -2,8 +2,10 @@
    Run: node tests/regression.mjs  (exit 0 = green) */
 import R from '../router.js';
 import O from '../orchestrate.js';
+import J from '../jobs.js';
 const { route, routeModel, score, MODELS, PRICING, getModel, estimateCost, estimateLatency, estimateTokens, swipeDirection, isDragEndClick } = R;
-const { WORKFLOW_TEMPLATES, getTemplate, buildCustomChain, previewWorkflow, runWorkflow, workflowTotals, exportLogJSON, formatLogText, truncateAtWord } = O;
+const { WORKFLOW_TEMPLATES, getTemplate, buildCustomChain, previewWorkflow, runWorkflow, runTask, workflowTotals, exportLogJSON, formatLogText, truncateAtWord } = O;
+const { memoryStorage, normalizeJob, readJobs, writeJobs, addJob, clearJobs, jobTotals, migrateLegacyHistory } = J;
 
 let failures = 0, count = 0;
 function check(name, ok, extra = '') {
@@ -296,6 +298,74 @@ check('orchestrate: unknown task type in a custom chain throws', threw);
 check('orchestrate: custom voice step defaults to STT',
   buildCustomChain([{ type: 'voice' }]).steps[0].needs === 'stt'
   && buildCustomChain([{ type: 'voice', needs: 'tts' }]).steps[0].needs === 'tts');
+
+// ---- runTask: a single call IS a one-step workflow (unified engine) ----
+const one = await runTask({ type: 'translate', prompt: 'Hello', targetLanguage: 'Spanish' }, { fast: true });
+check('runTask: single translate completes as a one-step workflow',
+  one.status === 'completed' && one.kind === 'single' && one.steps.length === 1 && one.simulated === true);
+check('runTask: single translate rides the Groq path', one.steps[0].model === 'gpt-oss-120b', one.steps[0].model);
+check('runTask: log shape matches runWorkflow (steps, totals, timestamps)',
+  one.totals && typeof one.totals.costUsd === 'number' && one.startedAt && one.finishedAt
+  && Math.abs(one.totals.costUsd - one.steps[0].costUsd) < 1e-6);
+check('runTask: step carries its own receipt + cost + latency',
+  one.steps[0].receipt && typeof one.steps[0].costUsd === 'number' && typeof one.steps[0].latencyMs === 'number');
+check('runTask: keeps the task on the log', one.task?.type === 'translate' && one.task?.targetLanguage === 'Spanish');
+check('runTask: unknown type falls back to chat, not a crash',
+  (await runTask({ type: 'dance', prompt: 'hi' }, { fast: true })).status === 'completed');
+const oneOver = await runTask({ type: 'translate', prompt: 'Hello', targetLanguage: 'Spanish' }, { fast: true, override: 'gemini-2.5-flash-lite' });
+check('runTask: override forces the pick and notes it in the receipt',
+  oneOver.steps[0].model === 'gemini-2.5-flash-lite' && /Overridden by you/.test(oneOver.steps[0].receipt));
+const oneFb = await runTask({ type: 'translate', prompt: 'Hello' }, { fast: true, simulateFailures: { 'step-1': 1 } });
+check('runTask: a failing primary falls back within the single step',
+  oneFb.status === 'completed' && oneFb.steps[0].model !== 'gpt-oss-120b' && oneFb.steps[0].fallback.tried.includes('gpt-oss-120b'));
+let attempts = [];
+await runTask({ type: 'translate', prompt: 'Hello' }, { fast: true, simulateFailures: { 'step-1': 1 }, onAttempt: (a) => attempts.push(a) });
+check('runTask: onAttempt fires on each handover with the failed model',
+  attempts.length === 1 && attempts[0].model?.id === 'gpt-oss-120b', JSON.stringify(attempts.map((a) => a.model?.id)));
+const oneFail = await runTask({ type: 'translate', prompt: 'Hello' }, { fast: true, simulateFailures: { 'step-1': 99 } });
+check('runTask: whole-chain failure is a plain single-call note (no "next step" sentence)',
+  oneFail.status === 'failed' && /Every model in the chain failed/.test(oneFail.steps[0].note) && !/next step/.test(oneFail.steps[0].note), oneFail.steps[0].note);
+check('runTask: a routeOverride runs exactly the route handed over',
+  (await runTask({ type: 'translate', prompt: 'Hello' }, { fast: true, routeOverride: routeModel('gemini-2.5-flash-lite', { type: 'translate', prompt: 'Hello' }, {}) })).steps[0].model === 'gemini-2.5-flash-lite');
+check('runTask: routeOverride is ignored for multi-step workflows (per-step routing wins)',
+  (await runWorkflow(getTemplate('translate-doc'), { fast: true, routeOverride: routeModel('gemini-2.5-flash-lite', { type: 'translate', prompt: 'Hello' }, {}) })).steps.find((s) => s.id === 'translate').model === 'gpt-oss-120b');
+
+// ---- jobs: one shared record for single calls + workflows ----
+const mem = memoryStorage();
+check('jobs: empty store reads []', readJobs(mem).length === 0);
+const j1 = addJob(mem, one);
+check('jobs: addJob normalises a single log to kind single',
+  j1.kind === 'single' && j1.models.includes('gpt-oss-120b') && j1.name === 'Single translate call');
+const j2 = addJob(mem, runDoc);
+check('jobs: addJob normalises a workflow log to kind workflow',
+  j2.kind === 'workflow' && j2.name === 'Translate a document' && j2.stepsRun === 4);
+check('jobs: newest first', readJobs(mem)[0].id === j2.id);
+check('jobs: cost/latency mirror the log totals',
+  Math.abs(readJobs(mem)[0].costUsd - runDoc.totals.costUsd) < 1e-6 && readJobs(mem)[0].latencyMs === runDoc.totals.latencyMs);
+check('jobs: the full log rides along, so a row links back to its receipt',
+  readJobs(mem)[0].log.steps[0].receipt && /Fallback chain/.test(readJobs(mem)[0].log.steps[0].receipt));
+const jAd = addJob(mem, runAd);
+check('jobs: parallel legs all count in the models list',
+  jAd.models.includes('flux-schnell') && jAd.models.includes('gemini-2.5-flash-image'));
+const tot = jobTotals(readJobs(mem));
+check('jobs: totals roll up runs + cost + latency',
+  tot.runs === 3 && tot.singles === 1 && tot.workflows === 2 && tot.costUsd > 0, JSON.stringify(tot));
+check('jobs: clearJobs("single") removes only singles',
+  clearJobs(mem, 'single') === 1 && readJobs(mem).length === 2 && readJobs(mem).every((j) => j.kind === 'workflow'));
+check('jobs: clearJobs() empties the record', clearJobs(mem) === 2 && readJobs(mem).length === 0);
+const mem2 = memoryStorage();
+mem2.setItem('model-router-history', JSON.stringify([{ type: 'translate', model: 'Groq gpt-oss-120b', cost: '$0.00 — free tier', latencyMs: 450, fallback: false, simulated: true, at: '2026-12-05T10:00:00.000Z' }]));
+check('jobs: legacy history migrates to single-kind jobs', migrateLegacyHistory(mem2) === 1);
+const migrated = readJobs(mem2)[0];
+check('jobs: migrated job keeps the model label + cost + latency',
+  migrated.kind === 'single' && migrated.models.includes('Groq gpt-oss-120b') && migrated.latencyMs === 450);
+check('jobs: migration removes the legacy key', mem2.getItem('model-router-history') === null);
+check('jobs: migration is a no-op when there is nothing to move', migrateLegacyHistory(mem2) === 0);
+const mem3 = memoryStorage();
+for (let i = 0; i < 55; i++) addJob(mem3, { ...one, id: `wf-cap-${i}` });
+check('jobs: store caps at 50 entries', readJobs(mem3).length === 50);
+check('jobs: writeJobs/readJobs round-trip the record',
+  (() => { const m = memoryStorage(); writeJobs(m, [j1, j2]); return readJobs(m).length === 2 && readJobs(m)[0].id === j1.id; })());
 
 // ---- orchestration: log helpers ----
 check('orchestrate: workflowTotals mirrors the log totals',

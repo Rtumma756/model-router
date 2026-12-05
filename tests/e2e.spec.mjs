@@ -299,6 +299,48 @@ try {
   await page.waitForTimeout(3000);
   check('custom chain simulated run completes with 2 steps', (await page.locator('#wf-results .wf-step').count()) === 2
     && (await page.locator('#wf-log').textContent()).includes('"workflowId": "custom"'));
+  // ---- Jobs view: one shared record for single calls + workflows ----
+  // Runs so far: 1 simulated single (Step 3) + 3 workflow runs
+  // (translate-doc, make-ad, custom chain) = 4 jobs.
+  await page.click('#mode-jobs');
+  await page.waitForTimeout(400);
+  check('jobs mode shows the Jobs area and hides the 3 steps',
+    await page.locator('#jobs').isVisible() && await page.locator('#steps').isHidden());
+  check('jobs lists every run — 1 single + 3 workflows', (await page.locator('#jobs-list .job-row').count()) === 4);
+  check('jobs summary rolls up runs + cost', (await page.locator('#jobs-summary').textContent()).includes('4 runs'));
+  const jobsText = await page.locator('#jobs-list').textContent();
+  check('jobs rows show kind + model + cost + latency',
+    jobsText.includes('single') && jobsText.includes('workflow') && jobsText.includes('gpt-oss-120b') && jobsText.includes('$') && /ms/.test(jobsText), jobsText.slice(0, 300));
+  check('no overflow at 390px in jobs mode', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  // View log: the newest row (custom chain) shows its full run log.
+  await page.locator('#jobs-list [data-view-job]').first().click();
+  await page.waitForTimeout(300);
+  check('job detail shows the run log JSON', await page.locator('#job-detail').isVisible()
+    && (await page.locator('#job-detail-log').textContent()).includes('"workflowId": "custom"'));
+  // Reopen the workflow job: back in Workflows mode with its results.
+  await page.locator('#jobs-list [data-reopen-job]').first().click();
+  await page.waitForTimeout(400);
+  check('reopen workflow job shows its results in Workflows mode', await page.locator('#workflows').isVisible()
+    && (await page.locator('#wf-results .wf-step').count()) === 2);
+  // Reopen the single job (oldest row): back on Step 3 with its result.
+  await page.click('#mode-jobs');
+  await page.waitForTimeout(300);
+  await page.locator('#jobs-list [data-reopen-job]').last().click();
+  await page.waitForTimeout(400);
+  check('reopen single job shows its result on Step 3', await page.locator('#step-3').isVisible()
+    && await page.locator('#run-result').isVisible()
+    && (await page.locator('#run-result').textContent()).length > 10);
+  // Clearing History removes single jobs from the shared record only.
+  await page.click('#btn-clear-history');
+  await page.waitForTimeout(300);
+  check('clear history empties the Step-3 history list', (await page.locator('#history-list .hist').count()) === 0);
+  await page.click('#mode-jobs');
+  await page.waitForTimeout(300);
+  check('clear history leaves the workflow jobs in Jobs', (await page.locator('#jobs-list .job-row').count()) === 3);
+  await page.click('#btn-clear-jobs');
+  await page.waitForTimeout(300);
+  check('clear all jobs empties the Jobs view', (await page.locator('#jobs-list .job-row').count()) === 0
+    && (await page.locator('#jobs-summary').textContent()).includes('No runs yet'));
   // Back to Single route: the 3-step flow is intact (mode switch keeps
   // the step you were on, so go back to step 1 first).
   await page.click('#mode-route');

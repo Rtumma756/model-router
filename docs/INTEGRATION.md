@@ -6,6 +6,71 @@ DOM. It works in the browser (ESM import) and in Node. Drop it into any
 app and call `route()` — existing apps keep working as-is. No forced
 migration, no UI rewrites.
 
+## The unified entry point — `runTask()` and `runWorkflow()`
+
+One engine, one log, one jobs record. A single call **is** a workflow
+with one step, so both go through the same executor in
+`orchestrate.js` — same routing via `route()` / `routeModel()`, same
+fallback chain (next model on failure — no dropped turn), same measured
+cost/latency, same run-log shape. One import covers both:
+
+```js
+import { runTask, runWorkflow } from './orchestrate.js'; // or: https://model-router-rtumma756.vercel.app/orchestrate.js
+
+// ONE CALL — a one-step workflow through the same executor:
+const one = await runTask(
+  { type: 'translate', prompt: 'Good morning', targetLanguage: 'Spanish' },
+  { simulate: true } // default: simulated, clearly labelled, no keys, no real calls
+);
+// one.kind -> 'single'; one.steps[0].model -> 'gpt-oss-120b'
+// one.steps[0].receipt -> the four-dimension receipt for that step
+// one.totals -> { costUsd, latencyMs, fallbacks, stepsRun, stepsSkipped }
+// one.task -> the task that ran
+
+// A CHAIN — same executor, same log shape:
+const chain = await runWorkflow(WORKFLOW_TEMPLATES[0], { input: 'Good morning', simulate: true });
+// chain.kind is undefined (workflow); chain.steps -> one record per step.
+
+// Real execution: pass your own executor (BYOK keys stay in the caller):
+const real = await runTask(task, { simulate: false,
+  executor: async ({ model, task }) => callYourModel(model, task, keyFor(model.provider)) });
+// The executor throws on failure and the next model in the chain takes
+// over automatically. onAttempt({ step, model, attempt, error }) fires
+// on each handover, so the UI can say "Groq failed — trying Gemini…".
+// A user override rides along: runTask(task, { override: 'gemini-2.5-flash-lite' })
+// routes with routeModel() — the forced model leads the chain and all
+// four reasons re-derive from it. Pass routeOverride: <a route() result>
+// instead to run exactly the route your UI already displayed.
+```
+
+STT keeps its honest limit: a live mic recording belongs to the
+Single-route Run step — the demo app's real executor records there. A
+workflow executor that cannot record must throw a plain-words error
+("Speech-to-text needs a live mic recording — run STT from Single
+route → Run instead.") and the run stops at that step instead of
+failing silently.
+
+## One shared jobs record — `jobs.js`
+
+Every run lands in the same record, single calls and workflows
+together, with the same entry shape. `jobs.js` is zero dependencies,
+browser ESM + Node, storage injected (localStorage in the app, a plain
+memory object in tests):
+
+```js
+import { addJob, readJobs, clearJobs, jobTotals } from './jobs.js';
+
+const entry = addJob(localStorage, one); // or addJob(localStorage, chain)
+// entry -> { id, kind: 'single' | 'workflow', name, status, simulated,
+//   startedAt, finishedAt, models: [model ids that ran],
+//   costUsd, latencyMs, stepsRun, stepsSkipped, fallbacks, log }
+// The full run log rides inside entry.log — receipt, per-step results,
+// totals — so a Jobs row always links back to its log.
+const jobs = readJobs(localStorage); // newest first, capped at 50
+jobTotals(jobs); // { runs, singles, workflows, costUsd, latencyMs, fallbacks }
+clearJobs(localStorage, 'single'); // only single-kind jobs; omit the kind to clear all
+```
+
 ## The one call
 
 ```js
@@ -159,6 +224,53 @@ const r = route({ type: 'chat', prompt }, { health: liveHealth });
 // r.model is the free-first pick; r.fallbackChain gives the fan-out order.
 // To offer the user a choice of free models:
 const freeChat = MODELS.filter(m => !m.paid && m.kinds.includes('chat'));
+```
+
+## Single call per app — `runTask()` (one example each)
+
+Routing picks the model; `runTask()` runs it through the same engine
+a workflow uses, so the fallback chain, measured cost/latency and log
+are identical. One example per app type:
+
+### JusTalk — translate one turn (single call)
+
+```js
+import { runTask } from './orchestrate.js';
+
+const log = await runTask(
+  { type: 'translate', prompt: heardText, targetLanguage: 'es' },
+  { simulate: false, executor: async ({ model, task }) => callJusTalkModel(model, task) });
+// log.steps[0].model -> 'gpt-oss-120b' (Groq path, proven in JusTalk).
+// If Groq fails mid-call, the next model in the chain takes over —
+// log.steps[0].fallback.note says which model took over and why.
+// Add it to the shared record: addJob(localStorage, log).
+```
+
+### Ad maker — generate one image (single call)
+
+```js
+import { runTask } from './orchestrate.js';
+
+const cheap = await runTask({ type: 'image', prompt }, { prefer: 'cheapest', simulate: false,
+  executor: async ({ model, task }) => callAdMakerModel(model, task) });
+// cheap.steps[0].model -> 'flux-schnell' ($0.003/image).
+const quality = await runTask({ type: 'image', prompt }, { prefer: 'best', simulate: false,
+  executor: async ({ model, task }) => callAdMakerModel(model, task) });
+// quality.steps[0].model -> 'gemini-2.5-flash-image' ($0.039/image).
+// NOTE: Nano Banana retires Mar 15, 2027 — successor Nano Banana 2 Lite
+// ($0.034/image) is already in the catalogue.
+```
+
+### FusionAI — answer one chat (single call)
+
+```js
+import { runTask } from './orchestrate.js';
+
+const log = await runTask({ type: 'chat', prompt }, { simulate: false,
+  executor: async ({ model, task }) => callFusionModel(model, task) });
+// log.steps[0].model -> the free-first pick; log.steps[0].receipt
+// explains why in plain words (uptime, cost, quality, type).
+// The same call with simulate: true runs without a key, labelled simulated.
 ```
 
 ## Workflows per app — one example each

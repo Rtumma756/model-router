@@ -151,36 +151,77 @@ untested live flow is unfinished work.
     and in the accessibility tree (matches the keys sheet).
 32. `truncateAtWord` is exported from orchestrate.js for reuse and is
     covered by regression checks.
+33. Unification — one execution engine: `runTask()` is a one-step
+    workflow through the same `runWorkflow()` executor — same routing
+    via `route()` / `routeModel()` (including the user's override pick),
+    same fallback chain, same measured cost/latency, same run-log
+    shape. `onAttempt` fires on each handover; a pre-computed
+    `routeOverride` runs exactly the route Step 2 displayed;
+    `routeOverride` is ignored for multi-step workflows, which always
+    route per step.
+34. Unification — one shared record (`jobs.js`): `normalizeJob` /
+    `addJob` / `readJobs` / `clearJobs` / `jobTotals`; every run —
+    single call or workflow — lands in localStorage
+    `model-router-jobs` with the same entry shape (kind, name, status,
+    models, cost, latency, steps, fallbacks, full log); newest first,
+    capped at 50; the old Step-3 history migrates once into it and the
+    legacy key is removed, so there is exactly one record.
+35. Unification — Jobs view: a third mode chip alongside Single route
+    and Workflows; lists every run newest-first with kind, status,
+    model(s), cost, latency and time; a summary roll-up (runs, singles,
+    workflows, total cost/latency, fallbacks); View log shows the full
+    run-log JSON; Reopen re-renders a workflow log in Workflows mode
+    or a single log on Step 3 without logging it twice; Clear history
+    removes single jobs only; Clear all jobs empties the record.
+36. Unification — single-run behaviour unchanged: the Run step still
+    shows the same canned simulated replies, the same measured
+    cost/latency and the same fallback note; live-mic STT still records
+    from the Single-route Run step only (the real executor records
+    there); a whole-chain failure reads as a plain single-call note,
+    with no "next step" sentence.
+37. Unification — one plug-in: `docs/INTEGRATION.md` documents
+    `runTask()` + `runWorkflow()` from one import, the shared jobs
+    record (`jobs.js`), and one single-call example per app type
+    (JusTalk translate, ad maker image, FusionAI chat) alongside the
+    workflow examples. `router.js` and `orchestrate.js` stay
+    zero-dependency and usable as standalone modules.
+38. Jobs view: no overflow at 390px; no page errors; the 3-step flow
+    still routes Translate → Groq after visiting Jobs.
 
 ## Regression gate
 
-- `node tests/regression.mjs` — 145 pure-logic checks (catalogue, routing
+- `node tests/regression.mjs` — 173 pure-logic checks (catalogue, routing
   picks, paid exclusion, fallback chain order, health-down skip, score(),
   price math, receipt contents, `routeModel()` override re-derivation,
   swipe helpers, plus orchestration: templates, preview, simulated runs,
   parallel merge, branch paths, per-step fallback, custom-chain
   validation, log helpers, preview token estimates, word-boundary
-  truncation).
-- `node tests/e2e.spec.mjs` — 79 headless-Chromium checks at 390px (full
+  truncation, `runTask()` one-step runs, override + `routeOverride` +
+  `onAttempt`, and the `jobs.js` shared record: normalise, add/read/
+  clear, totals, legacy migration, cap).
+- `node tests/e2e.spec.mjs` — 90 headless-Chromium checks at 390px (full
   user flows: 3 steps, route with no key, override reasons, Start over
   reset, compare, history, swipe mouse, no overflow, no page errors;
   boot-chip agreement; voice-picker TTS routing; Workflows mode —
   template previews, simulated runs, run-log export, custom chain;
   empty custom-chain preview, template-switch result clearing,
   preview token counts, whole-word simulated outputs, "API keys"
-  button label)
+  button label; Jobs view — 1 single + 3 workflow jobs, summary
+  roll-up, view log, reopen both kinds, clear-history keeps workflow
+  jobs, clear-all empties the record)
   plus desktop checks.
 - `node tests/smoke-live.mjs` — live production checks (homepage + assets
   200, `/api/health` answers with per-provider statuses, no real model
   calls burned).
-- `node tests/live-probe.mjs` — 51 headless-Chromium UI checks against
+- `node tests/live-probe.mjs` — 57 headless-Chromium UI checks against
   production (needs `node tests/proxy-relay.mjs` running first for egress):
   3 steps, route with no key, override, compare, history, swipe, health,
   boot-chip agreement, voice-picker TTS routing, Workflows mode
   (template previews, simulated runs, run-log export, custom chain;
   empty custom-chain preview, template-switch result clearing,
   preview token counts, whole-word simulated outputs, "API keys"
-  button label).
+  button label; Jobs view — 1 single + 3 workflow jobs, summary,
+  view log, reopen single job).
 - Deploy note: `scripts/deploy-vercel.mjs` uploads files over 32KB with
   `upload_file` (by sha) instead of inlining them — a single inlined
   `--arguments-json` trips the 128KB argv cap (`spawn E2BIG`). Files over

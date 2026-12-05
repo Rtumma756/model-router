@@ -173,6 +173,23 @@ try {
   check('custom chain live simulated run completes with 2 steps', (await page.locator('#wf-results .wf-step').count()) === 2
     && (await page.locator('#wf-log').textContent()).includes('"workflowId": "custom"'));
   check('no overflow live after a workflow run', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  // ---- Jobs view live: one shared record (1 single + 3 workflows) ----
+  await page.click('#mode-jobs');
+  await page.waitForTimeout(400);
+  check('jobs mode live lists every run — 1 single + 3 workflows', (await page.locator('#jobs-list .job-row').count()) === 4);
+  check('jobs summary live rolls up runs + cost', (await page.locator('#jobs-summary').textContent()).includes('4 runs'));
+  const jobsTextLive = await page.locator('#jobs-list').textContent();
+  check('jobs rows live show kind + model + cost + latency',
+    jobsTextLive.includes('single') && jobsTextLive.includes('workflow') && jobsTextLive.includes('gpt-oss-120b') && jobsTextLive.includes('$') && /ms/.test(jobsTextLive));
+  check('no overflow live in jobs mode', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  await page.locator('#jobs-list [data-view-job]').first().click();
+  await page.waitForTimeout(300);
+  check('job detail live shows the run log JSON', await page.locator('#job-detail').isVisible()
+    && (await page.locator('#job-detail-log').textContent()).includes('"workflowId": "custom"'));
+  await page.locator('#jobs-list [data-reopen-job]').last().click();
+  await page.waitForTimeout(400);
+  check('reopen single job live shows its result on Step 3', await page.locator('#step-3').isVisible()
+    && await page.locator('#run-result').isVisible());
   // Back to Single route live: the 3-step flow is intact. (The voice
   // TTS test left the type on Voice, so pick Translate first.)
   await page.click('#mode-route');

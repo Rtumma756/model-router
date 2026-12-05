@@ -2,7 +2,8 @@
    Keys: BYOK only, localStorage, never sent anywhere except the provider
    the user chose. No key is needed to see a route. */
 import { route, routeModel, MODELS, getModel, estimateCost, estimateLatency, swipeDirection } from './router.js';
-import { WORKFLOW_TEMPLATES, getTemplate, buildCustomChain, previewWorkflow, runWorkflow, exportLogJSON } from './orchestrate.js';
+import { WORKFLOW_TEMPLATES, getTemplate, buildCustomChain, previewWorkflow, runWorkflow, runTask, exportLogJSON } from './orchestrate.js';
+import { addJob, readJobs, clearJobs, jobTotals, migrateLegacyHistory } from './jobs.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -13,6 +14,8 @@ const HEALTH_TTL = 5 * 60 * 1000;
 const LS_KEYS = 'model-router-keys';
 const LS_HEALTH = 'model-router-health';
 const LS_HISTORY = 'model-router-history';
+const LS_JOBS = 'model-router-jobs'; // the ONE shared record: every run,
+// single call or workflow, is a job in this store (jobs.js).
 
 const KEY_PROVIDERS = [
   { id: 'gemini', label: 'Google Gemini', hint: 'AI Studio key' },
@@ -247,19 +250,32 @@ function renderRun() {
   renderHistory();
 }
 
-function logHistory(entry) {
-  const h = loadJSON(LS_HISTORY, []);
-  h.unshift({ ...entry, at: new Date().toISOString() });
-  saveJSON(LS_HISTORY, h.slice(0, 30));
+// ---------- jobs: the one shared record ----------
+// Every run — a single call (runTask) or a workflow (runWorkflow) —
+// is a job in the same store (jobs.js), with the same entry shape.
+// The Step-3 History panel is the single-kind slice of that record;
+// the Jobs view shows all of it.
+function logJob(log) {
+  const entry = addJob(localStorage, log, LS_JOBS);
   renderHistory();
+  if (mode === 'jobs') renderJobs();
+  return entry;
+}
+function singleJobs() {
+  return readJobs(localStorage, LS_JOBS).filter((j) => j.kind === 'single');
 }
 function renderHistory() {
-  const h = loadJSON(LS_HISTORY, []);
-  $('#history-list').innerHTML = h.length ? h.map((x) =>
-    `<div class="hist"><span>${x.type} → ${x.model}${x.fallback ? ' (fallback)' : ''}${x.simulated ? ' · simulated' : ''}</span><span>${x.cost} · ${x.latencyMs}ms</span></div>`).join('')
+  const h = singleJobs();
+  $('#history-list').innerHTML = h.length ? h.map((x) => {
+    const typeLabel = x.log.task?.type || x.log.steps?.[0]?.label || x.name;
+    const modelLabels = x.models.map((m) => getModel(m)?.label || m).join(', ');
+    return `<div class="hist"><span>${esc(typeLabel)} → ${esc(modelLabels)}${x.fallbacks ? ' (fallback)' : ''}${x.simulated ? ' · simulated' : ''}</span><span>$${x.costUsd.toFixed(5)} · ${x.latencyMs}ms</span></div>`;
+  }).join('')
     : '<p class="muted small">No runs yet. Routes you run show up here with cost and latency.</p>';
 }
-$('#btn-clear-history').addEventListener('click', () => { saveJSON(LS_HISTORY, []); renderHistory(); });
+// Clear here removes single-kind jobs from the shared record — the
+// workflow jobs stay, and the Jobs view still lists them.
+$('#btn-clear-history').addEventListener('click', () => { clearJobs(localStorage, 'single', LS_JOBS); renderHistory(); if (mode === 'jobs') renderJobs(); });
 // Start over restores the exact fresh-load state: the Translate chip
 // selected (the HTML default since the Dec 5 boot-chip fix — chip and
 // boot state agree: state.type is 'translate' and the sample prompt IS
@@ -368,87 +384,112 @@ async function callVoice(model, task, key) {
   return { kind: 'audio', url: `data:audio/mp3;base64,${j.audioContent}` };
 }
 
-function showResult(res, model, measuredMs, fallbackNote) {
-  const el = $('#run-result');
-  el.classList.remove('hidden');
-  if (res.kind === 'image') {
-    el.innerHTML = `<img src="${res.dataUrl}" alt="Generated image">${res.text ? `<p>${res.text}</p>` : ''}`;
-  } else if (res.kind === 'audio') {
-    el.innerHTML = `<audio controls autoplay src="${res.url}"></audio><p class="muted small">Audio played back from ${model.label}.</p>`;
-  } else {
-    el.textContent = res.text;
-  }
-  const cost = estimateCost(model, currentTask());
-  const mEl = $('#run-measured');
-  mEl.classList.remove('hidden');
-  mEl.innerHTML = `<span>Measured latency: <b>${measuredMs}ms</b></span><span>Estimated cost: <b>${cost.note}</b></span><span>Model: <b>${model.label}</b></span>`;
-  const fEl = $('#run-fallback');
-  if (fallbackNote) { fEl.classList.remove('hidden'); fEl.textContent = fallbackNote; }
-  else fEl.classList.add('hidden');
-  logHistory({ type: state.type, model: model.label, cost: cost.note, latencyMs: measuredMs, fallback: !!fallbackNote, simulated: false });
+// ---------- single call: ONE execution engine ----------
+// A single call is a one-step workflow through runTask() — the same
+// executor as runWorkflow(), so the route, fallback chain, measured
+// cost/latency and run-log shape are identical for a single call and a
+// chain. The live mic (STT) still belongs here: the real executor
+// records from this step; a workflow executor that cannot record must
+// throw a plain-words error instead (see workflowRealExecutor).
+let singleRunning = false;
+
+function singleRunOpts() {
+  // Recompute at run time so the run uses exactly the route Step 2
+  // shows, including the user's override pick.
+  const r = computeRoute();
+  state.current = r;
+  return { health: state.health, allowPaid: state.allowPaid, prefer: state.prefer, routeOverride: r };
 }
 
-// Run with automatic fallback down the chain — no dropped turn.
-async function runReal() {
-  const r = state.current || computeRoute();
-  if (!r.model) { $('#run-status').textContent = 'No route to run.'; return; }
-  const task = currentTask();
-  const chain = r.fallbackChain;
-  let lastError = null;
-  for (let i = 0; i < chain.length; i++) {
-    const model = getModel(chain[i]);
-    const key = getKey(model.provider);
-    if (!key) { lastError = new Error(`No key stored for ${model.provider}`); continue; }
-    $('#run-status').textContent = `Calling ${model.label}…`;
-    const t0 = performance.now();
-    try {
-      const res = model.voiceKind ? await callVoice(model, task, key) : await callModel(model, task, key);
-      const ms = Math.round(performance.now() - t0);
-      showResult(res, model, ms, i > 0 ? `Primary failed (${lastError?.message || 'error'}) — fell back to ${model.label} automatically. No dropped turn.` : null);
-      $('#run-status').textContent = '';
-      return;
-    } catch (e) {
-      lastError = e;
-      $('#run-status').textContent = `${model.label} failed (${e.message}) — trying the next model…`;
-    }
-  }
-  $('#run-status').textContent = '';
-  const el = $('#run-result');
-  el.classList.remove('hidden');
-  el.textContent = `Every model in the chain failed (${lastError?.message || 'no key stored for any provider'}). Add a key in Keys, or try a simulated run — the router pick itself is still valid.`;
+async function realSingleExecutor({ model, task }) {
+  const key = getKey(model.provider);
+  if (!key) throw new Error(`No key stored for ${model.provider} — add one in Keys.`);
+  return model.voiceKind ? await callVoice(model, task, key) : await callModel(model, task, key);
 }
 
-async function runSimulated() {
-  const r = state.current || computeRoute();
-  if (!r.model) return;
-  const model = getModel(r.model);
-  const task = currentTask();
-  $('#run-status').textContent = `Simulating ${model.label}…`;
-  const t0 = performance.now();
-  await new Promise((res) => setTimeout(res, Math.min(1200, estimateLatency(model, task).ms)));
-  const ms = Math.round(performance.now() - t0);
+async function simulatedSingleExecutor({ model, task }) {
+  // Same canned replies the old simulated path showed — only the
+  // engine changed, not what the user sees.
   const canned = {
     chat: `Simulated reply from ${model.label}: "${task.prompt}" — noted. (Simulated: no key, no real call.)`,
     code: `Simulated code from ${model.label}:\n\ndef reverse_string(s):\n    return s[::-1]\n\n# Simulated — no key, no real call.`,
     translate: `Simulated translation from ${model.label}: "${task.prompt}" → [${task.targetLanguage || 'target language'}] (Simulated — no key, no real call.)`,
-    summarise: `Simulated summary from ${model.label}: the key points of "${task.prompt.slice(0, 60)}…" in one line. (Simulated.)`,
+    summarise: `Simulated summary from ${model.label}: the key points of "${String(task.prompt || '').slice(0, 60)}…" in one line. (Simulated.)`,
     reason: `Simulated reasoning from ${model.label}: step 1 — restate the problem; step 2 — weigh the options; step 3 — pick the best. (Simulated.)`,
     image: `Simulated image from ${model.label}: a picture of "${task.prompt}" would appear here. Add a key for a real image.`,
     voice: `Simulated voice from ${model.label}: "${task.prompt}" (Simulated — no key, no real call.)`,
   };
-  const cost = estimateCost(model, task);
-  const el = $('#run-result');
-  el.classList.remove('hidden');
-  el.textContent = canned[state.type] || canned.chat;
-  const mEl = $('#run-measured');
-  mEl.classList.remove('hidden');
-  mEl.innerHTML = `<span>Simulated latency: <b>${ms}ms</b></span><span>Estimated cost: <b>${cost.note}</b></span><span>Model: <b>${model.label}</b></span>`;
-  $('#run-status').textContent = '';
-  logHistory({ type: state.type, model: model.label, cost: cost.note, latencyMs: ms, fallback: false, simulated: true });
+  await new Promise((res) => setTimeout(res, Math.min(1200, estimateLatency(model, task).ms)));
+  return { kind: 'text', text: canned[task.type] || canned.chat };
 }
 
-$('#btn-run').addEventListener('click', runReal);
-$('#btn-simulate').addEventListener('click', runSimulated);
+// Render a single-call result from its run log (the same log shape a
+// workflow returns). record=false when re-opening a stored job — the
+// run is already in the Jobs record and must not be logged twice.
+function renderSingleResultFromLog(log, { record = true } = {}) {
+  const s = log.steps?.[0];
+  const model = s?.model ? getModel(s.model) : null;
+  const el = $('#run-result');
+  const mEl = $('#run-measured');
+  const fEl = $('#run-fallback');
+  el.classList.remove('hidden');
+  if (log.status === 'completed' && model && s) {
+    if (s.outputKind === 'image' && s.dataUrl) {
+      el.innerHTML = `<img src="${esc(s.dataUrl)}" alt="Generated image">${s.output ? `<p>${esc(s.output)}</p>` : ''}`;
+    } else if (s.outputKind === 'audio' && s.audioUrl) {
+      el.innerHTML = `<audio controls autoplay src="${esc(s.audioUrl)}"></audio><p class="muted small">Audio played back from ${esc(model.label)}.</p>`;
+    } else {
+      el.textContent = s.output || '';
+    }
+    mEl.classList.remove('hidden');
+    mEl.innerHTML = `<span>${log.simulated ? 'Simulated' : 'Measured'} latency: <b>${s.latencyMs}ms</b></span><span>Cost: <b>$${Number(s.costUsd || 0).toFixed(5)}</b></span><span>Model: <b>${esc(model.label)}</b></span>`;
+    if (s.fallback?.note) { fEl.classList.remove('hidden'); fEl.textContent = s.fallback.note; }
+    else fEl.classList.add('hidden');
+    $('#run-status').textContent = '';
+  } else {
+    el.textContent = `${s?.note || 'Every model in the chain failed.'} Add a key in Keys, or try a simulated run — the router pick itself is still valid.`;
+    mEl.classList.add('hidden');
+    fEl.classList.add('hidden');
+    $('#run-status').textContent = '';
+  }
+  if (record) logJob(log);
+}
+
+async function runSingleReal() {
+  if (singleRunning) return;
+  const opts = singleRunOpts();
+  if (!opts.routeOverride.model) { $('#run-status').textContent = 'No route to run.'; return; }
+  const task = currentTask();
+  singleRunning = true;
+  $('#run-status').textContent = `Calling ${getModel(opts.routeOverride.model).label}…`;
+  try {
+    const log = await runTask(task, {
+      ...opts, simulate: false, executor: realSingleExecutor,
+      onAttempt: ({ model, error }) => { $('#run-status').textContent = `${model.label} failed (${error.message}) — trying the next model…`; },
+    });
+    renderSingleResultFromLog(log);
+  } finally {
+    singleRunning = false;
+  }
+}
+
+async function runSingleSimulated() {
+  if (singleRunning) return;
+  const opts = singleRunOpts();
+  if (!opts.routeOverride.model) return;
+  const task = currentTask();
+  singleRunning = true;
+  $('#run-status').textContent = `Simulating ${getModel(opts.routeOverride.model).label}…`;
+  try {
+    const log = await runTask(task, { ...opts, simulate: true, executor: simulatedSingleExecutor });
+    renderSingleResultFromLog(log);
+  } finally {
+    singleRunning = false;
+  }
+}
+
+$('#btn-run').addEventListener('click', runSingleReal);
+$('#btn-simulate').addEventListener('click', runSingleSimulated);
 
 $('#btn-compare').addEventListener('click', async () => {
   const a = getModel($('#cmp-a').value), b = getModel($('#cmp-b').value);
@@ -496,14 +537,18 @@ function setMode(m) {
   mode = m;
   $('#mode-route').classList.toggle('selected', m === 'route');
   $('#mode-workflows').classList.toggle('selected', m === 'workflows');
+  $('#mode-jobs').classList.toggle('selected', m === 'jobs');
   $('#steps').classList.toggle('hidden', m !== 'route');
   $('.stepper').classList.toggle('hidden', m !== 'route');
   $('#workflows').classList.toggle('hidden', m !== 'workflows');
+  $('#jobs').classList.toggle('hidden', m !== 'jobs');
   window.scrollTo({ top: 0 });
   if (m === 'workflows') renderWorkflowPreview();
+  if (m === 'jobs') renderJobs();
 }
 $('#mode-route').addEventListener('click', () => setMode('route'));
 $('#mode-workflows').addEventListener('click', () => setMode('workflows'));
+$('#mode-jobs').addEventListener('click', () => setMode('jobs'));
 
 function currentWorkflowDef() {
   if (wfState.templateId === 'custom') {
@@ -614,6 +659,7 @@ async function runWorkflowUI(real) {
   });
   wfState.running = false;
   wfState.lastLog = log;
+  logJob(log); // every workflow run is a job in the shared record, same as a single call
   renderWorkflowResults(log);
   $('#wf-status').textContent = log.status === 'completed'
     ? `${real ? 'Done — real run' : 'Done — simulated run'}: ${log.totals.stepsRun} steps, $${log.totals.costUsd.toFixed(5)}, ${log.totals.latencyMs}ms.`
@@ -708,9 +754,75 @@ $('#btn-wf-add-step').addEventListener('click', () => {
 });
 $('#btn-wf-use-custom').addEventListener('click', () => selectWorkflow('custom'));
 
+// ---------- jobs view ----------
+// One list for every run — single calls and workflows together,
+// newest first, each row linking back to its log/receipt.
+function jobModelLabels(job) {
+  return job.models.map((m) => getModel(m)?.label || m).join(', ') || 'No model';
+}
+function jobTime(job) {
+  if (!job.startedAt) return '';
+  return new Date(job.startedAt).toLocaleString();
+}
+function renderJobs() {
+  const jobs = readJobs(localStorage, LS_JOBS);
+  const t = jobTotals(jobs);
+  $('#jobs-summary').textContent = jobs.length
+    ? `${t.runs} run${t.runs === 1 ? '' : 's'} (${t.singles} single · ${t.workflows} workflow${t.workflows === 1 ? '' : 's'}) · $${t.costUsd.toFixed(5)} total · ${t.latencyMs}ms total · ${t.fallbacks} fallback${t.fallbacks === 1 ? '' : 's'}`
+    : 'No runs yet. Run a route or a workflow and it shows up here — single calls and chains together, with cost, latency and the full log.';
+  $('#jobs-list').innerHTML = jobs.map((j) => `
+    <div class="job-row" data-job="${esc(j.id)}">
+      <div class="job-head"><b>${esc(j.name)}</b>
+        <span class="wf-badge ${j.kind === 'single' ? 'sim' : ''}">${j.kind === 'single' ? 'single' : 'workflow'}</span>
+        <span class="wf-badge ${j.status === 'completed' ? '' : 'fail'}">${esc(j.status)}${j.simulated ? ' · simulated' : ' · real'}</span>
+      </div>
+      <div class="wf-step-meta">${esc(jobModelLabels(j))} · $${j.costUsd.toFixed(5)} · ${j.latencyMs}ms · ${j.stepsRun} step${j.stepsRun === 1 ? '' : 's'}${j.stepsSkipped ? ` · ${j.stepsSkipped} skipped` : ''}${j.fallbacks ? ` · ${j.fallbacks} fallback${j.fallbacks === 1 ? '' : 's'}` : ''}</div>
+      <div class="wf-step-meta">${esc(jobTime(j))}</div>
+      <div class="run-actions">
+        <button class="btn mini" data-view-job="${esc(j.id)}">View log</button>
+        <button class="btn mini ghost" data-reopen-job="${esc(j.id)}">Reopen</button>
+      </div>
+    </div>`).join('');
+  $$('#jobs-list [data-view-job]').forEach((b) => b.addEventListener('click', () => showJobDetail(b.dataset.viewJob)));
+  $$('#jobs-list [data-reopen-job]').forEach((b) => b.addEventListener('click', () => reopenJob(b.dataset.reopenJob)));
+  $('#btn-clear-jobs').disabled = jobs.length === 0;
+}
+function showJobDetail(id) {
+  const job = readJobs(localStorage, LS_JOBS).find((j) => j.id === id);
+  const panel = $('#job-detail');
+  if (!job) { panel.classList.add('hidden'); return; }
+  panel.classList.remove('hidden');
+  $('#job-detail-summary').innerHTML = `<b>${esc(job.name)}</b> — ${esc(job.status)}${job.simulated ? ' · simulated' : ' · real'} · ${esc(jobModelLabels(job))} · $${job.costUsd.toFixed(5)} · ${job.latencyMs}ms`;
+  $('#job-detail-log').textContent = exportLogJSON(job.log);
+  panel.scrollIntoView({ block: 'nearest' });
+}
+function reopenJob(id) {
+  const job = readJobs(localStorage, LS_JOBS).find((j) => j.id === id);
+  if (!job) return;
+  if (job.kind === 'single') {
+    setMode('route');
+    gotoStep(3);
+    renderSingleResultFromLog(job.log, { record: false });
+  } else {
+    setMode('workflows');
+    wfState.lastLog = job.log;
+    renderWorkflowResults(job.log);
+    $('#wf-status').textContent = `Reopened run ${job.id} — ${job.status}${job.simulated ? ' (simulated)' : ' (real)'}: $${job.costUsd.toFixed(5)}, ${job.latencyMs}ms.`;
+  }
+}
+$('#btn-clear-jobs').addEventListener('click', () => {
+  clearJobs(localStorage, undefined, LS_JOBS);
+  $('#job-detail').classList.add('hidden');
+  renderJobs();
+  renderHistory();
+});
+
 // ---------- boot ----------
 $('#f-prompt').value = INITIAL_PROMPT;
 state.prompt = INITIAL_PROMPT;
+// One-time move of the old Step-3 history record into the shared jobs
+// record — after this there is exactly one record for every run.
+migrateLegacyHistory(localStorage, LS_HISTORY, LS_JOBS);
 refreshHealth();
 renderHistory();
 renderWorkflowTemplates();

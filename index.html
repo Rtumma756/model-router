@@ -28,6 +28,7 @@
   <div class="mode-switch" role="group" aria-label="Mode">
     <button id="mode-route" class="chip selected">Single route</button>
     <button id="mode-workflows" class="chip">Workflows</button>
+    <button id="mode-jobs" class="chip">Jobs</button>
   </div>
 
   <nav class="stepper" aria-label="Steps">
@@ -203,8 +204,25 @@
     <p class="muted small">Workflows are opt-in: nothing here touches the single-route flow, and no other app changes. Simulated runs are labelled simulated and burn no key.</p>
   </section>
 
+  <!-- JOBS MODE — one shared record for every run -->
+  <section id="jobs" class="hidden" aria-label="Jobs">
+    <div class="step-hero" data-bg-jobs>
+      <div class="anim-ring" aria-hidden="true"></div>
+      <h2>Jobs</h2>
+      <p>Every run in one place — single calls and workflows together, each with its cost, latency and full log.</p>
+    </div>
+    <p id="jobs-summary" class="muted small"></p>
+    <div id="jobs-list" class="jobs-list"></div>
+    <div id="job-detail" class="card hidden">
+      <div id="job-detail-summary" class="small"></div>
+      <pre id="job-detail-log" class="result"></pre>
+    </div>
+    <div class="run-actions"><button id="btn-clear-jobs" class="btn ghost" disabled>Clear all jobs</button></div>
+    <p class="muted small">Jobs are the one shared record: a single call is a one-step workflow, so both kinds of run land here with the same entry shape. Clearing History on Step 3 removes single jobs only; workflow jobs stay until you clear them here.</p>
+  </section>
+
   <footer class="foot muted small">
-    Router module: <code>router.js</code> — zero dependencies, import it anywhere.
+    Router module: <code>router.js</code> · orchestration: <code>orchestrate.js</code> (<code>runTask</code> / <code>runWorkflow</code>) · jobs record: <code>jobs.js</code> — zero dependencies, import them anywhere.
     Keys stay in this browser only. <a href="docs/INTEGRATION.md">Integration guide</a>
   </footer>
 </div>
