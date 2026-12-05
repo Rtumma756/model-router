@@ -452,7 +452,7 @@ try {
   check('3-step flow still routes Translate → Groq after the limits checks', (await page.locator('#route-model').textContent()).includes('gpt-oss-120b'));
 
   // ---- Scenarios mode: the routing test battery (Dec 5) ----
-  // One tap runs all 42 scenarios, simulated only — and must NOT write
+  // One tap runs all 43 scenarios, simulated only — and must NOT write
   // jobs into the Jobs view (jobs were cleared above; they stay empty).
   check('four mode chips now: Single route · Workflows · Jobs · Scenarios', (await page.locator('.mode-switch .chip').count()) === 4);
   await page.click('#mode-scenarios');
@@ -466,15 +466,15 @@ try {
   await page.waitForFunction(
     () => (document.querySelector('#scenarios-status')?.textContent || '').includes('passed'),
     { timeout: 30000 });
-  check('scenarios run completes: 42/42 passed', (await page.locator('#scenarios-summary').textContent()).includes('42/42 passed'));
-  check('scenarios table lists all 42 scenarios', (await page.locator('#scenarios-results .wf-step').count()) === 42);
+  check('scenarios run completes: 43/43 passed', (await page.locator('#scenarios-summary').textContent()).includes('43/43 passed'));
+  check('scenarios table lists all 43 scenarios', (await page.locator('#scenarios-results .wf-step').count()) === 43);
   check('scenarios table shows no failures', (await page.locator('#scenarios-results .scen-badge-fail').count()) === 0
-    && (await page.locator('#scenarios-results .scen-badge-pass').count()) === 42);
+    && (await page.locator('#scenarios-results .scen-badge-pass').count()) === 43);
   const scenText = await page.locator('#scenarios-results').textContent();
-  check('down-provider scenario D02 reroutes Groq-down to Gemini in the UI',
-    scenText.includes('D02') && scenText.includes('gemini-2.5-flash-lite'));
+  check('down-provider scenario D02 reroutes Groq-down to ERNIE in the UI',
+    scenText.includes('D02') && scenText.includes('baidu/ernie-5.5-flash-preview:free'));
   check('fallback scenario F01 shows the handover model in the UI',
-    scenText.includes('F01') && scenText.includes('gemini-2.5-flash-lite'));
+    scenText.includes('F01') && scenText.includes('baidu/ernie-5.5-flash-preview:free'));
   check('paid scenario M02 shows the opted-in paid pick in the UI',
     scenText.includes('M02') && scenText.includes('gpt-5'));
   check('limits scenarios L02/L05 show the cap reroute and the Tinsel pick in the UI',

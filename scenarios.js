@@ -28,7 +28,8 @@
      edge       — empty prompt, very long prompt, unknown task type
      limits     — free-tier allowances + specialist roles (Dec 5):
                   Gemini cap exhausted → Nemotron takes over with the cap
-                  named; Tinsel only for small edits, never reasoning
+                  named; ERNIE cap exhausted → Flash-Lite takes over;
+                  Tinsel only for small edits, never reasoning
      workflow   — per-step rerouting, parallel legs, branch paths, STT limit
 */
 
@@ -349,30 +350,30 @@ export const SCENARIOS = [
     },
   },
   {
-    id: 'D02', group: 'down', name: 'Groq down: translate reroutes to Gemini',
-    blurb: 'The default is down, so the next healthy model takes the pick — Flash-Lite.',
+    id: 'D02', group: 'down', name: 'Groq down: translate reroutes to ERNIE',
+    blurb: 'The default is down, so the next healthy model takes the pick — ERNIE 5.5 Flash (free, $0, verified live Dec 5).',
     run: async () => {
       const r = route(T('translate', 'Hello', { targetLanguage: 'Spanish' }), { health: { groq: 'down' } });
-      const problems = checkRoute(r, { model: 'gemini-2.5-flash-lite' });
+      const problems = checkRoute(r, { model: 'baidu/ernie-5.5-flash-preview:free' });
       if (!r.reasons.uptime.includes('Skipped down') || !r.reasons.uptime.includes('Groq')) {
         problems.push(`uptime reason does not name the skipped Groq models: "${r.reasons.uptime}"`);
       }
       if (r.fallbackChain.includes('gpt-oss-120b')) problems.push('fallback chain still lists the down Groq model');
       return res(SCENARIOS_BY_ID.D02, problems.length === 0,
-        'pick gemini-2.5-flash-lite · uptime reason names the skipped Groq models · chain has no down model',
-        problems.length ? problems.join('; ') : `gemini-2.5-flash-lite · "${r.reasons.uptime}"`,
+        'pick baidu/ernie-5.5-flash-preview:free · uptime reason names the skipped Groq models · chain has no down model',
+        problems.length ? problems.join('; ') : `baidu/ernie-5.5-flash-preview:free · "${r.reasons.uptime}"`,
         { model: r.model, chain: r.fallbackChain, costUsd: r.costEstimate.amount });
     },
   },
   {
     id: 'D03', group: 'down', name: 'Gemini + Groq down: translate still finds a free model',
-    blurb: 'Both big free providers down — Mistral Small (free, $0) takes it. Never a paid model.',
+    blurb: 'Both big free providers down — ERNIE 5.5 Flash (OpenRouter free, $0) takes it. Never a paid model.',
     run: async () => {
       const r = route(T('translate', 'Hello', { targetLanguage: 'Spanish' }), { health: { gemini: 'down', groq: 'down' } });
-      const problems = checkRoute(r, { model: 'mistral-small-latest' });
+      const problems = checkRoute(r, { model: 'baidu/ernie-5.5-flash-preview:free' });
       return res(SCENARIOS_BY_ID.D03, problems.length === 0,
-        'pick mistral-small-latest (free, $0) · never paid',
-        problems.length ? problems.join('; ') : `mistral-small-latest · $${r.costEstimate.amount.toFixed(5)}`,
+        'pick baidu/ernie-5.5-flash-preview:free (free, $0) · never paid',
+        problems.length ? problems.join('; ') : `baidu/ernie-5.5-flash-preview:free · $${r.costEstimate.amount.toFixed(5)}`,
         { model: r.model, chain: r.fallbackChain, costUsd: r.costEstimate.amount });
     },
   },
@@ -394,7 +395,7 @@ export const SCENARIOS = [
   // ---- fallback engages: first pick fails, the chain takes over ----
   {
     id: 'F01', group: 'fallback', name: 'Single call: first pick fails, fallback runs',
-    blurb: 'Simulated 429 on Groq — Flash-Lite takes over, the log notes the handover, no dropped turn.',
+    blurb: 'Simulated 429 on Groq — ERNIE takes over, the log notes the handover, no dropped turn.',
     run: async () => {
       const attempts = [];
       const log = await runTask(T('translate', 'Hello', { targetLanguage: 'Spanish' }), {
@@ -403,13 +404,13 @@ export const SCENARIOS = [
       });
       const step = log.steps[0];
       const problems = [];
-      if (step.model !== 'gemini-2.5-flash-lite') problems.push(`fallback model is ${step.model}, expected gemini-2.5-flash-lite`);
+      if (step.model !== 'baidu/ernie-5.5-flash-preview:free') problems.push(`fallback model is ${step.model}, expected baidu/ernie-5.5-flash-preview:free`);
       if (!step.fallback.tried.includes('gpt-oss-120b')) problems.push('log does not record the failed Groq attempt');
       if (!/took over after 1 failure/.test(step.fallback.note || '')) problems.push(`fallback note missing the handover: "${step.fallback.note || ''}"`);
       if (attempts.length !== 1 || attempts[0] !== 'gpt-oss-120b') problems.push(`onAttempt fired ${attempts.length} time(s), expected 1 for gpt-oss-120b`);
       if (log.status !== 'completed') problems.push(`run status is ${log.status}, expected completed`);
       return res(SCENARIOS_BY_ID.F01, problems.length === 0,
-        'fallback model gemini-2.5-flash-lite · tried [gpt-oss-120b] · note says "took over after 1 failure"',
+        'fallback model baidu/ernie-5.5-flash-preview:free · tried [gpt-oss-120b] · note says "took over after 1 failure"',
         problems.length ? problems.join('; ') : `fallback to ${step.model} · "${step.fallback.note}"`,
         { model: step.model, chain: ['gpt-oss-120b', step.model], costUsd: step.costUsd,
           detail: `Run id ${log.id}; onAttempt fired for gpt-oss-120b.` });
@@ -417,7 +418,7 @@ export const SCENARIOS = [
   },
   {
     id: 'F02', group: 'fallback', name: 'Workflow: translate step fails, rest of the chain unaffected',
-    blurb: 'Groq fails on the translate step only — Flash-Lite takes that step, extract/review/final run normally.',
+    blurb: 'Groq fails on the translate step only — ERNIE takes that step, extract/review/final run normally.',
     run: async () => {
       const log = await runWorkflow(getTemplate('translate-doc'), {
         input: 'Good morning, how are you?', simulate: true, simulateFailures: { translate: 1 },
@@ -425,12 +426,12 @@ export const SCENARIOS = [
       const tr = log.steps.find((s) => s.id === 'translate');
       const others = log.steps.filter((s) => s.id !== 'translate' && s.status === 'completed');
       const problems = [];
-      if (tr?.model !== 'gemini-2.5-flash-lite') problems.push(`translate step ran on ${tr?.model}, expected gemini-2.5-flash-lite`);
+      if (tr?.model !== 'baidu/ernie-5.5-flash-preview:free') problems.push(`translate step ran on ${tr?.model}, expected baidu/ernie-5.5-flash-preview:free`);
       if (!/took over after 1 failure/.test(tr?.fallback?.note || '')) problems.push('translate step has no handover note');
       if (others.length !== 3) problems.push(`only ${others.length} of the other 3 steps completed`);
       if (log.status !== 'completed') problems.push(`run status is ${log.status}, expected completed`);
       return res(SCENARIOS_BY_ID.F02, problems.length === 0,
-        'translate step falls back to gemini-2.5-flash-lite with a handover note · other 3 steps complete',
+        'translate step falls back to baidu/ernie-5.5-flash-preview:free with a handover note · other 3 steps complete',
         problems.length ? problems.join('; ') : `translate → ${tr.model} · others: ${others.map((s) => s.id).join(', ')}`,
         { model: tr?.model, chain: ['gpt-oss-120b', tr?.model], costUsd: log.totals.costUsd,
           detail: `Run id ${log.id}; totals $${log.totals.costUsd.toFixed(5)} / ${log.totals.latencyMs}ms.` });
@@ -591,16 +592,16 @@ export const SCENARIOS = [
   },
   {
     id: 'E02', group: 'edge', name: 'Very long prompt: estimates scale, cost stays sane',
-    blurb: '200,000 chars ≈ 50,000 tokens — translate still routes to Groq at $0.02250, under $0.10.',
+    blurb: '200,000 chars ≈ 50,000 tokens — translate routes to the $0 ERNIE model, cost $0.00, under $0.10.',
     run: async () => {
       const prompt = 'x'.repeat(200000);
       const tokens = estimateTokens(prompt);
       const r = route(T('translate', prompt, { targetLanguage: 'Spanish' }), {});
-      const problems = checkRoute(r, { model: 'gpt-oss-120b', cap: 0.10 });
+      const problems = checkRoute(r, { model: 'baidu/ernie-5.5-flash-preview:free', cap: 0.10 });
       if (tokens < 10000) problems.push(`token estimate ${tokens} did not scale with a 200k-char prompt`);
       return res(SCENARIOS_BY_ID.E02, problems.length === 0,
-        'pick gpt-oss-120b · ~50,000 tokens · cost $0.02250 ≤ $0.10',
-        problems.length ? problems.join('; ') : `gpt-oss-120b · ~${tokens.toLocaleString()} tokens · $${r.costEstimate.amount.toFixed(5)}`,
+        'pick baidu/ernie-5.5-flash-preview:free · ~50,000 tokens · cost $0.00 ≤ $0.10',
+        problems.length ? problems.join('; ') : `baidu/ernie-5.5-flash-preview:free · ~${tokens.toLocaleString()} tokens · $${r.costEstimate.amount.toFixed(5)}`,
         { model: r.model, chain: r.fallbackChain, costUsd: r.costEstimate.amount,
           detail: r.costEstimate.note });
     },
@@ -729,23 +730,46 @@ export const SCENARIOS = [
     },
   },
 
+  {
+    id: 'L07', group: 'limits', name: 'ERNIE cap exhausted: skipped with the cap named, Flash-Lite takes over',
+    blurb: 'All 1,000 of ERNIE’s free OpenRouter requests today are used and Groq is down — the router skips ERNIE, names the 1,000/day cap in the reasons, and Flash-Lite takes the translate job.',
+    run: async () => {
+      const r = route(T('translate', 'Hello', { targetLanguage: 'Spanish' }), { health: { groq: 'down' }, usage: { 'baidu/ernie-5.5-flash-preview:free': 1000 } });
+      const problems = checkRoute(r, { model: 'gemini-2.5-flash-lite' });
+      if (!/ERNIE 5\.5 Flash/.test(r.reasons.cost || '') || !/1,000 requests\/day/.test(r.reasons.cost || '')) {
+        problems.push(`cost reason does not name the exhausted cap: "${r.reasons.cost}"`);
+      }
+      if (!/already used/.test(r.reasons.cost || '')) problems.push('cost reason does not say the allowance is already used');
+      if (!/midnight UTC/.test(r.reasons.cost || '')) problems.push('cost reason does not name the reset (midnight UTC)');
+      if (r.fallbackChain.includes('baidu/ernie-5.5-flash-preview:free')) problems.push('fallback chain still lists the exhausted ERNIE model');
+      if (!r.skippedCaps?.some((c) => c.model === 'baidu/ernie-5.5-flash-preview:free' && c.cap === 1000 && c.used === 1000)) {
+        problems.push('result does not report the skipped cap (skippedCaps)');
+      }
+      return res(SCENARIOS_BY_ID.L07, problems.length === 0,
+        'pick gemini-2.5-flash-lite · cost reason names ERNIE 5.5 Flash + the 1,000/day cap + midnight UTC reset · chain has no exhausted model',
+        problems.length ? problems.join('; ') : `gemini-2.5-flash-lite · "${r.reasons.cost}"`,
+        { model: r.model, chain: r.fallbackChain, costUsd: r.costEstimate.amount,
+          detail: `skippedCaps: ${JSON.stringify(r.skippedCaps)}` });
+    },
+  },
+
   // ---- workflow scenarios ----
   {
     id: 'W01', group: 'workflow', name: 'Translate-a-document with Groq down reroutes per step',
-    blurb: 'Groq down: the translate step moves to Flash-Lite; every step still lands on a healthy free model.',
+    blurb: 'Groq down: the translate step moves to ERNIE; every step still lands on a healthy free model.',
     run: async () => {
       const p = previewWorkflow(getTemplate('translate-doc'), { health: { groq: 'down' } });
       const byId = Object.fromEntries(p.steps.map((s) => [s.id, s]));
       const problems = [];
       if (byId.translate?.model === 'gpt-oss-120b') problems.push('translate step still on down Groq');
-      if (byId.translate?.model !== 'gemini-2.5-flash-lite') problems.push(`translate step is ${byId.translate?.model}, expected gemini-2.5-flash-lite`);
+      if (byId.translate?.model !== 'baidu/ernie-5.5-flash-preview:free') problems.push(`translate step is ${byId.translate?.model}, expected baidu/ernie-5.5-flash-preview:free`);
       for (const s of p.steps) {
         if (!s.model) problems.push(`step ${s.id} has no model`);
         else if (getModel(s.model)?.provider === 'groq') problems.push(`step ${s.id} routed to down Groq (${s.model})`);
         else if (getModel(s.model)?.paid) problems.push(`step ${s.id} routed to a paid model`);
       }
       return res(SCENARIOS_BY_ID.W01, problems.length === 0,
-        'translate = gemini-2.5-flash-lite · every step on a healthy free model',
+        'translate = baidu/ernie-5.5-flash-preview:free · every step on a healthy free model',
         problems.length ? problems.join('; ') : p.steps.map((s) => `${s.id}=${s.model}`).join(' '),
         { model: byId.translate?.model, chain: byId.translate?.fallbackChain || [], costUsd: null,
           detail: `Review reroutes to ${byId.review?.model} too — per-step independence working as designed (each step routes on its own scores, not the chain's).` });

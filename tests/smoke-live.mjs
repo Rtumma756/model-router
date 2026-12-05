@@ -76,7 +76,7 @@ check('/api/health POST answers 405 method_not_allowed', post.status === 405 && 
 // fourth mode chip.
 const scen = await get('/scenarios.js');
 check('scenarios.js 200', scen.status === 200, String(scen.status));
-check('served scenarios.js defines the 42-scenario battery', scen.text.includes('runScenarios') && scen.text.includes('SCENARIOS'));
+check('served scenarios.js defines the 43-scenario battery', scen.text.includes('runScenarios') && scen.text.includes('SCENARIOS'));
 check('homepage has the fourth mode chip (Scenarios)', home.text.includes('id="mode-scenarios"') && home.text.includes('id="scenarios"'));
 check('served app.js imports the scenarios module', appText.includes('scenarios.js?v=') && appText.includes('runScenarios'));
 // Dec 5 new models: the usage module ships, the router carries the
@@ -86,7 +86,7 @@ const usageRes = await get('/usage.js');
 const usageText = usageRes.text;
 check('usage.js 200', usageRes.status === 200, String(usageRes.status));
 check('served usage.js has the allowance API', usageText.includes('export function getUsageMap') && usageText.includes('export function recordUse') && usageText.includes('export function resetUsage') && usageText.includes('USAGE_LS_KEY'));
-check('served router.js carries the three new models', routerText.includes('gemini-3.8-flash') && routerText.includes('nvidia/nemotron-3-ultra-550b-a55b') && routerText.includes('stealth/tinsel-alpha'));
+check('served router.js carries the new models incl. ERNIE', routerText.includes('gemini-3.8-flash') && routerText.includes('nvidia/nemotron-3-ultra-550b-a55b') && routerText.includes('stealth/tinsel-alpha') && routerText.includes('baidu/ernie-5.5-flash-preview:free'));
 check('served router.js carries the free-tier limits + role gate', routerText.includes('freeLimits') && routerText.includes('midnight-pacific') && routerText.includes('small-edit') && routerText.includes('ROLE_BONUS'));
 check('homepage has the usage table + reset demo usage control', home.text.includes('id="usage-table"') && home.text.includes('id="btn-reset-usage"'));
 check('served app.js imports the usage module', appText.includes('usage.js?v=') && appText.includes('getUsageMap'));

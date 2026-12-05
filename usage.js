@@ -143,7 +143,7 @@ export function remainingFor(model, used) {
 
 /**
  * usageRows(store, now) — one row per model that carries freeLimits
- * (the three Dec 5 models): label, used/limit/remaining today, the
+ * (the Dec 5 models + ERNIE): label, used/limit/remaining today, the
  * reset rule, the plain-words limit text and the caveats, for the UI.
  */
 export function usageRows(store, now = new Date()) {

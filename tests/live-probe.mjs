@@ -263,9 +263,9 @@ try {
   } catch { /* timed out — the probe hung */ }
   check('stalled health probe fails fast (unreachable text within ~12s, not a hang)', unreachableInTime);
   await ctxSlow.close();
-  // Dec 5 scenarios battery: the Scenarios mode runs all 42 scenarios
+  // Dec 5 scenarios battery: the Scenarios mode runs all 43 scenarios
   // green on production, including the deliberately-down provider case
-  // (D02: Groq down reroutes translate to Gemini) — all simulated, no
+  // (D02: Groq down reroutes translate to ERNIE) — all simulated, no
   // keys, and it must not write jobs into the Jobs view.
   await page.click('#mode-jobs');
   await page.waitForTimeout(400);
@@ -282,11 +282,11 @@ try {
     scenDone = true;
   } catch { /* timed out — the battery did not finish */ }
   check('scenarios battery finishes live', scenDone);
-  check('scenarios battery is 42/42 passed live', (await page.locator('#scenarios-summary').textContent()).includes('42/42 passed'));
-  check('scenarios table lists 42 rows live, none failed', (await page.locator('#scenarios-results .wf-step').count()) === 42
+  check('scenarios battery is 43/43 passed live', (await page.locator('#scenarios-summary').textContent()).includes('43/43 passed'));
+  check('scenarios table lists 43 rows live, none failed', (await page.locator('#scenarios-results .wf-step').count()) === 43
     && (await page.locator('#scenarios-results .scen-badge-fail').count()) === 0);
   const scenLive = await page.locator('#scenarios-results').textContent();
-  check('down-provider scenario D02 reroutes Groq-down to Gemini live', scenLive.includes('D02') && scenLive.includes('gemini-2.5-flash-lite'));
+  check('down-provider scenario D02 reroutes Groq-down to ERNIE live', scenLive.includes('D02') && scenLive.includes('baidu/ernie-5.5-flash-preview:free'));
   await page.click('#mode-jobs');
   await page.waitForTimeout(400);
   check('scenarios wrote no jobs live', (await page.locator('#jobs-list .job-row').count()) === jobsBeforeScenarios,

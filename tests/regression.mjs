@@ -39,6 +39,11 @@ check('pricing: orpheus 22/1M chars', PRICING.voice['orpheus-v1'].perMChars === 
 const tr = route({ type: 'translate', prompt: 'Hello', targetLanguage: 'Spanish' }, {});
 check('translate defaults to Groq gpt-oss-120b', tr.model === 'gpt-oss-120b', tr.model);
 check('translate pick is free', !getModel(tr.model).paid);
+check('translate chain puts verified ERNIE second (Dec 5 live test: 6/6 clean)',
+  tr.fallbackChain[1] === 'baidu/ernie-5.5-flash-preview:free', tr.fallbackChain.join(' → '));
+check('ERNIE carries the 1,000/day OpenRouter cap (UTC day)',
+  getModel('baidu/ernie-5.5-flash-preview:free')?.freeLimits?.rpd === 1000
+  && getModel('baidu/ernie-5.5-flash-preview:free')?.freeLimits?.reset === 'daily');
 const code = route({ type: 'code', prompt: 'reverse a string' }, {});
 check('code goes to the strongest free coder', code.model === 'gpt-oss-120b', code.model);
 const chat = route({ type: 'chat', prompt: 'hi' }, {});
@@ -388,7 +393,7 @@ check('orchestrate: formatLogText names the workflow, the status and the totals'
   /Translate a document/.test(formatLogText(runDoc)) && /SIMULATED/.test(formatLogText(runDoc)) && /Totals:/.test(formatLogText(runDoc)));
 
 // ---- new models (Dec 5 2026): Gemini 3.8 Flash, Nemotron 3 Ultra, Tinsel Alpha ----
-check('catalogue has 19 models (16 + 3 new)', MODELS.length === 19, String(MODELS.length));
+check('catalogue has 20 models (16 + 4 new)', MODELS.length === 20, String(MODELS.length));
 const gem38 = getModel('gemini-3.8-flash');
 check('gemini 3.8 flash: frontier role, 20/day cap, midnight-Pacific reset',
   gem38?.role === 'frontier' && gem38?.freeLimits?.rpd === 20 && gem38?.freeLimits?.rpm === 5
@@ -468,7 +473,7 @@ check('routeModel: gemini refused when its allowance is used up',
 // ---- usage.js: browser-side per-model per-day counters ----
 const ustore = createUsageStore(null);
 check('usage: fresh store maps capped models to 0 used',
-  JSON.stringify(getUsageMap(ustore)) === JSON.stringify({ 'gemini-3.8-flash': 0, 'nvidia/nemotron-3-ultra-550b-a55b': 0 }));
+  JSON.stringify(getUsageMap(ustore)) === JSON.stringify({ 'baidu/ernie-5.5-flash-preview:free': 0, 'gemini-3.8-flash': 0, 'nvidia/nemotron-3-ultra-550b-a55b': 0 }));
 check('usage: recordUse increments and remaining drops',
   recordUse(ustore, 'gemini-3.8-flash') === 1 && recordUse(ustore, 'gemini-3.8-flash') === 2
   && getUsageMap(ustore)['gemini-3.8-flash'] === 2 && remainingFor(gem38, 2) === 18);
@@ -479,8 +484,8 @@ check('usage: resetUsage clears the counters',
 check('usage: midnight-Pacific day differs from the UTC day at 02:00Z',
   dayKeyFor('midnight-pacific', new Date('2026-12-05T02:00:00Z')) === '2026-12-04'
   && dayKeyFor('daily', new Date('2026-12-05T02:00:00Z')) === '2026-12-05');
-check('usage: usageRows lists the 3 capped models with remaining allowance',
-  (() => { const rows = usageRows(ustore); return rows.length === 3 && rows.every((r) => r.label && typeof r.remaining === 'number' || r.remaining === null) && rows.find((r) => r.id === 'gemini-3.8-flash')?.remaining === 20; })(),
+check('usage: usageRows lists the 4 capped models with remaining allowance',
+  (() => { const rows = usageRows(ustore); return rows.length === 4 && rows.every((r) => r.label && typeof r.remaining === 'number' || r.remaining === null) && rows.find((r) => r.id === 'gemini-3.8-flash')?.remaining === 20 && rows.find((r) => r.id === 'baidu/ernie-5.5-flash-preview:free')?.remaining === 1000; })(),
   JSON.stringify(usageRows(ustore).map((r) => [r.id, r.remaining])));
 const corruptStore = createUsageStore({ getItem: () => '{not json', setItem: () => {}, removeItem: () => {} });
 check('usage: corrupt stored JSON starts clean instead of throwing',

@@ -290,11 +290,27 @@ untested live flow is unfinished work.
     allowance per model with limits + caveats, a "+1 use" control to
     drive a cap to its edge, and a Reset demo usage button; runs
     record usage, reopening a job does not. The Scenarios battery
-    covers the limits in 6 scenarios (L01–L06) for 42 total.
+    covers the limits in 7 scenarios (L01–L07) for 43 total.
+50. ERNIE 5.5 Flash (Dec 5, 2026) — the verified translation base
+    from the OpenRouter phase-2 live test: 6/6 clean meaning-based
+    Telugu/Hindi turns at max_tokens 1000, 1.2–3.3 s/turn. It is a
+    reasoning model, so the call needs max_tokens 1000 and a strict
+    output-only prompt (at 300 tokens the reasoning budget starves
+    the answer — 2 of 6 empty; Nemotron Lightning is out for
+    translate for the same reason, empty on 3 of 6 even at 1000).
+    In the catalogue it is translate-only, quality 5/5, $0,
+    freeLimits 1,000/day, 20/min, resets midnight UTC — second in
+    the translate chain behind Groq (Groq is faster at ~450 ms), so
+    plain-task picks are unchanged. Groq down reroutes translate to
+    ERNIE (D02/D03/F01/F02/W01 updated); a 200k-char prompt now
+    routes to ERNIE at $0.00 (E02); ERNIE's cap exhausted with Groq
+    down hands translate to Flash-Lite with the 1,000/day cap named
+    (L07). Gemma is throttled upstream (5/6 429) and StepFun is dead
+    (404, no provider) — neither is in the catalogue for translate.
 
 ## Regression gate
 
-- `node tests/regression.mjs` — 221 pure-logic checks (catalogue, routing
+- `node tests/regression.mjs` — 223 pure-logic checks (catalogue, routing
   picks, paid exclusion, fallback chain order, health-down skip, score(),
   price math, receipt contents, `routeModel()` override re-derivation,
   swipe helpers, plus orchestration: templates, preview, simulated runs,
@@ -309,7 +325,7 @@ untested live flow is unfinished work.
   and the `usage.js` counters: per-day buckets, midnight-Pacific vs
   UTC day, record/reset/remaining, corrupt-storage hardening, and
   orchestration honouring caps + roles per step).
-- `node tests/scenarios.test.js` — 108 checks: the 42-scenario battery
+- `node tests/scenarios.test.js` — 110 checks: the 43-scenario battery
   all passing (structure, group coverage, purity guards, helper
   behaviour, every scenario's pass/fail with its evidence).
 - `node tests/e2e.spec.mjs` — 124 headless-Chromium checks at 390px (full
@@ -325,7 +341,7 @@ untested live flow is unfinished work.
   style; stale-version banner hidden on a
   dev build; a seeded profile with corrupt legacy history boots and
   opens Jobs with the migrated run; Scenarios mode — 4 mode chips, run
-  all 42 green in-page, down-provider / fallback / paid / limits rows
+  all 43 green in-page, down-provider / fallback / paid / limits rows
   visible, running scenarios writes no jobs; free-tier limits — usage
   table lists the three new models with limits + caveats, architecture
   routes to Gemini 3.8 Flash, +1 use × 20 reroutes the exhausted cap
@@ -355,7 +371,7 @@ untested live flow is unfinished work.
   live build SHA agreement + `?v=` asset
   URLs + banner hidden on the current build; seeded corrupt legacy
   history boots and opens Jobs with the migrated run; a stalled health
-  probe fails fast into the unreachable path; Scenarios mode runs all 42
+  probe fails fast into the unreachable path; Scenarios mode runs all 43
   green live, down-provider scenario D02 reroutes in the UI, running
   scenarios writes no jobs live, single-route flow still picks Groq
   gpt-oss-120b for Translate live; free-tier limits — usage table lists

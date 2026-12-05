@@ -67,6 +67,25 @@ export const MODELS = [
     costInPerM: 0, costOutPerM: 0, latencyMs: 800, freeTier: true, paid: false,
     note: '$0 per token on OpenRouter free models. Code specialist.',
   },
+  // ERNIE 5.5 Flash (via OpenRouter, free) — the verified
+  // translation base (Dec 5, 2026): 6/6 clean meaning-based
+  // Telugu/Hindi turns live at max_tokens 1000, 1.2–3.3 s/turn.
+  // It is a reasoning model: it needs max_tokens 1000 and a
+  // strict "output ONLY the translation" prompt, or the reasoning
+  // budget eats the answer (at 300 tokens it returned empty on
+  // 2 of 6 turns, and its sibling Nemotron Lightning returned
+  // empty on 3 of 6 even at 1000). Second in the translate chain
+  // behind Groq (Groq is faster at ~450 ms); the base engine for
+  // JusTalk's text-translation fallback.
+  {
+    id: 'baidu/ernie-5.5-flash-preview:free', provider: 'openrouter', label: 'ERNIE 5.5 Flash (OpenRouter free)',
+    kinds: ['translate'],
+    quality: { chat: 0, code: 0, translate: 5, summarise: 0, reason: 0, image: 0, voice: 0 },
+    costInPerM: 0, costOutPerM: 0, latencyMs: 2000, freeTier: true, paid: false,
+    freeLimits: { rpd: 1000, rpm: 20, reset: 'daily' },
+    note: 'Verified translation base (Dec 5, 2026): 6/6 clean meaning-based Telugu/Hindi turns live, 1.2–3.3 s/turn. $0 on OpenRouter free models — 1,000 requests/day after $10 lifetime credits, 20/min, resets midnight UTC. Call with max_tokens 1000 and an output-only prompt (reasoning eats a 300-token budget).',
+    caveats: ['Needs max_tokens 1000 + a strict output-only prompt — at 300 tokens the reasoning budget starves the answer.', 'Free tier: 1,000 requests/day (after $10 lifetime credits), 20/min, resets midnight UTC.'],
+  },
   // ---- Free tier: image ----
   {
     id: 'flux-schnell', provider: 'fal', label: 'FLUX.1 schnell',
@@ -197,6 +216,7 @@ export const PRICING = {
     'llama-3.3-70b-instruct:free': { inPerM: 0, outPerM: 0 },
     'mistral-small-latest': { inPerM: 0, outPerM: 0 },
     'qwen3-coder:free': { inPerM: 0, outPerM: 0 },
+    'baidu/ernie-5.5-flash-preview:free': { inPerM: 0, outPerM: 0 },
     'gemini-3.8-flash': { inPerM: 0.75, outPerM: 3.75 },
     'nvidia/nemotron-3-ultra-550b-a55b': { inPerM: 0, outPerM: 0 },
     'stealth/tinsel-alpha': { inPerM: 0, outPerM: 0 },
