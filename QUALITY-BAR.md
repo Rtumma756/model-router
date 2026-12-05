@@ -187,10 +187,33 @@ untested live flow is unfinished work.
     zero-dependency and usable as standalone modules.
 38. Jobs view: no overflow at 390px; no page errors; the 3-step flow
     still routes Translate → Groq after visiting Jobs.
+39. Dec 5 phone bug — cache-busting: every local asset URL carries
+    `?v=<short commit SHA>` (styles.css, app.js, and the module imports
+    for router.js / orchestrate.js / jobs.js), stamped in memory by the
+    deploy script per deploy, so a new deployment can never be served
+    with an old cached script. The user's phone held a stale cached
+    copy and the Jobs tap did nothing; the served page now proves its
+    build (`<meta name="build-sha">` agrees with version.json).
+40. Dec 5 phone bug — stale-version banner: `version.json` (sha, short,
+    builtAt) is written per deploy; on load and on visibility change the
+    app fetches it (`cache: 'no-store'`) and, when the live SHA differs
+    from the running build's, shows a plain "A newer version of this app
+    is available — Refresh to update / Dismiss" prompt. Never an
+    auto-reload; dismissing remembers that build only.
+41. Dec 5 phone bug — health probe fails fast: `fetchHealth()` aborts
+    at 8s (AbortController) into the existing "probe unreachable —
+    routing on cost/quality" path, so a stalled probe on a flaky mobile
+    connection can never leave the health dots on "Checking…" forever.
+42. Dec 5 phone bug — boot hardening: `migrateLegacyHistory()` skips
+    corrupt legacy entries per entry (null / string / half-written
+    record) and still removes the legacy key, and the boot call is
+    wrapped in try/catch, so a bad legacy history record can never kill
+    boot or wedge Jobs. A seeded profile with one good entry + corrupt
+    junk boots and opens Jobs with the migrated run listed.
 
 ## Regression gate
 
-- `node tests/regression.mjs` — 173 pure-logic checks (catalogue, routing
+- `node tests/regression.mjs` — 176 pure-logic checks (catalogue, routing
   picks, paid exclusion, fallback chain order, health-down skip, score(),
   price math, receipt contents, `routeModel()` override re-derivation,
   swipe helpers, plus orchestration: templates, preview, simulated runs,
@@ -198,8 +221,8 @@ untested live flow is unfinished work.
   validation, log helpers, preview token estimates, word-boundary
   truncation, `runTask()` one-step runs, override + `routeOverride` +
   `onAttempt`, and the `jobs.js` shared record: normalise, add/read/
-  clear, totals, legacy migration, cap).
-- `node tests/e2e.spec.mjs` — 90 headless-Chromium checks at 390px (full
+  clear, totals, legacy migration, cap, corrupt-entry migration).
+- `node tests/e2e.spec.mjs` — 95 headless-Chromium checks at 390px (full
   user flows: 3 steps, route with no key, override reasons, Start over
   reset, compare, history, swipe mouse, no overflow, no page errors;
   boot-chip agreement; voice-picker TTS routing; Workflows mode —
@@ -208,12 +231,17 @@ untested live flow is unfinished work.
   preview token counts, whole-word simulated outputs, "API keys"
   button label; Jobs view — 1 single + 3 workflow jobs, summary
   roll-up, view log, reopen both kinds, clear-history keeps workflow
-  jobs, clear-all empties the record)
+  jobs, clear-all empties the record; stale-version banner hidden on a
+  dev build; a seeded profile with corrupt legacy history boots and
+  opens Jobs with the migrated run)
   plus desktop checks.
-- `node tests/smoke-live.mjs` — live production checks (homepage + assets
+- `node tests/smoke-live.mjs` — 28 live production checks (homepage + assets
   200, `/api/health` answers with per-provider statuses, no real model
-  calls burned).
-- `node tests/live-probe.mjs` — 57 headless-Chromium UI checks against
+  calls burned; cache-busting `?v=<sha>` on app.js + styles.css, build
+  SHA meta agrees with version.json, stale-version banner markup,
+  served app.js aborts a stalled health probe and guards the legacy
+  migration at boot).
+- `node tests/live-probe.mjs` — 63 headless-Chromium UI checks against
   production (needs `node tests/proxy-relay.mjs` running first for egress):
   3 steps, route with no key, override, compare, history, swipe, health,
   boot-chip agreement, voice-picker TTS routing, Workflows mode
@@ -221,7 +249,10 @@ untested live flow is unfinished work.
   empty custom-chain preview, template-switch result clearing,
   preview token counts, whole-word simulated outputs, "API keys"
   button label; Jobs view — 1 single + 3 workflow jobs, summary,
-  view log, reopen single job).
+  view log, reopen single job; live build SHA agreement + `?v=` asset
+  URLs + banner hidden on the current build; seeded corrupt legacy
+  history boots and opens Jobs with the migrated run; a stalled health
+  probe fails fast into the unreachable path).
 - Deploy note: `scripts/deploy-vercel.mjs` uploads files over 32KB with
   `upload_file` (by sha) instead of inlining them — a single inlined
   `--arguments-json` trips the 128KB argv cap (`spawn E2BIG`). Files over
