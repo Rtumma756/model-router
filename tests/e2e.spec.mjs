@@ -185,6 +185,10 @@ try {
   check('mouse-drag swipe back goes to step 2', await page.locator('#step-2').evaluate((el) => el.classList.contains('active')));
 
   // Keys sheet: open, close, no crash.
+  // Bug 5: the header button's visible label must match its aria-label.
+  check('header button reads "API keys" on screen and in the accessibility tree',
+    (await page.locator('#btn-keys').textContent()).trim() === 'API keys'
+    && (await page.locator('#btn-keys').getAttribute('aria-label')) === 'API keys');
   await page.click('#btn-keys');
   await page.waitForTimeout(300);
   check('keys sheet opens with per-provider fields', (await page.locator('#key-fields .key-row').count()) === 5);
@@ -218,6 +222,13 @@ try {
     await page.locator('#workflows').isVisible() && await page.locator('#steps').isHidden());
   check('workflows mode lists 4 templates', (await page.locator('#wf-templates .chip').count()) === 4);
   check('no overflow at 390px in workflows mode', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  // Bug 1: opening Custom chain with no steps must show the honest empty
+  // state, never the previous template's steps.
+  await page.click('#wf-templates [data-wf="custom"]');
+  await page.waitForTimeout(300);
+  check('custom chain with no steps shows the empty state, not another template\'s steps',
+    (await page.locator('#wf-steps').textContent()).includes('No steps yet')
+    && (await page.locator('#wf-steps .wf-step').count()) === 0);
   // Each template previews its per-step routed models + reasons BEFORE running.
   const previews = [
     ['translate-doc', 'gpt-oss-120b', 'Translate'],
@@ -239,6 +250,9 @@ try {
   // Simulated run of translate-doc: per-step + total cost/latency, run log, export.
   await page.click('#wf-templates [data-wf="translate-doc"]');
   await page.waitForTimeout(300);
+  // Bug 3: preview token counts are real estimates from the input text.
+  check('workflow preview token counts are real, never "~0 in"',
+    !(await page.locator('#wf-steps').textContent()).includes('~0 in'));
   await page.click('#btn-wf-run-sim');
   await page.waitForTimeout(5000);
   check('simulated workflow run completes with 4 per-step results', (await page.locator('#wf-results .wf-step').count()) === 4);
@@ -254,6 +268,22 @@ try {
   const dl = await dlPromise;
   check('run log downloads as a JSON file', dl.suggestedFilename().startsWith('workflow-log-') && dl.suggestedFilename().endsWith('.json'), dl.suggestedFilename());
   check('no overflow at 390px after a workflow run', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  // Bug 2: switching templates clears the previous run's results.
+  await page.click('#wf-templates [data-wf="make-ad"]');
+  await page.waitForTimeout(300);
+  check('switching templates clears the previous run result',
+    (await page.locator('#wf-results').textContent()).trim() === ''
+    && await page.locator('#wf-totals').isHidden()
+    && await page.locator('#wf-log').isHidden()
+    && await page.locator('#btn-wf-export').isDisabled());
+  // Bug 4 (live UI): run make-ad simulated; chained outputs must end on
+  // whole words, never cut mid-word.
+  await page.click('#btn-wf-run-sim');
+  await page.waitForTimeout(5000);
+  const adResults = await page.locator('#wf-results').textContent();
+  check('simulated make-ad run completes with 3 steps', (await page.locator('#wf-results .wf-step').count()) === 3);
+  check('simulated chained outputs end on whole words, never mid-word',
+    !adResults.includes('"Simulat"') && !adResults.includes(' fr would appear'), adResults.slice(0, 400));
   // Custom chain: add 2 steps, use it, run simulated.
   await page.selectOption('#wf-add-type', 'chat');
   await page.click('#btn-wf-add-step');

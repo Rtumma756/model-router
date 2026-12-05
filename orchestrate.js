@@ -25,7 +25,16 @@ import { route, getModel, estimateCost, estimateLatency, TASK_TYPES } from './ro
 
 const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const trunc = (s, n = 80) => (s || '').slice(0, n);
+/* Cut at a word boundary — never split a word in half — and mark the
+   cut with an ellipsis. Text that fits passes through untouched. */
+export function truncateAtWord(s, n = 80) {
+  const t = String(s || '');
+  if (t.length <= n) return t;
+  const cut = t.slice(0, n);
+  const lastSpace = cut.lastIndexOf(' ');
+  const base = lastSpace > 0 ? cut.slice(0, lastSpace) : cut;
+  return `${base}…`;
+}
 
 /* ------------------------------------------------------------------ */
 /* Templates                                                           */
@@ -167,6 +176,12 @@ function routeOne(step, input, prevOutput, opts) {
  */
 export function previewWorkflow(def, opts = {}) {
   const input = opts.input ?? def.inputDefault ?? '';
+  // Chained steps work on the previous step's output. The preview has
+  // no output yet, so estimate with the workflow input itself — outputs
+  // stay roughly input-sized — so token/cost estimates are real
+  // estimates derived from the actual input text, never 0 for a
+  // non-empty step. (At run time the real previous output is used.)
+  const estPrev = input;
   const steps = (def.steps || []).map((step) => {
     if (step.mode === 'branch') {
       return {
@@ -176,13 +191,13 @@ export function previewWorkflow(def, opts = {}) {
       };
     }
     if (step.mode === 'parallel') {
-      const legs = (step.legs || []).map((leg) => routeOne({ ...leg, inputFrom: step.inputFrom }, input, '', opts));
+      const legs = (step.legs || []).map((leg) => routeOne({ ...leg, inputFrom: step.inputFrom }, input, estPrev, opts));
       return {
         id: step.id, label: step.label, mode: 'parallel', legs,
         note: `Runs the same task on ${legs.length} models and keeps the best — compared on quality, then cost.`,
       };
     }
-    return routeOne(step, input, '', opts);
+    return routeOne(step, input, estPrev, opts);
   });
   return { workflowId: def.id, workflowName: def.name, input, steps };
 }
@@ -200,7 +215,7 @@ function describeRule(rule) {
 /* ------------------------------------------------------------------ */
 
 function simulatedOutput(step, task, model) {
-  const p = trunc(task.prompt || '', 80);
+  const p = truncateAtWord(task.prompt || '', 80);
   const sim = '(Simulated — no key, no real call.)';
   switch (task.type) {
     case 'translate':
@@ -208,9 +223,9 @@ function simulatedOutput(step, task, model) {
     case 'code':
       return `// Simulated code from ${model.label} for: "${p}"\n// ${sim}`;
     case 'summarise':
-      return `Simulated summary from ${model.label}: the key points of "${p}…" ${sim}`;
+      return `Simulated summary from ${model.label}: the key points of "${p}" ${sim}`;
     case 'reason':
-      return `Simulated review from ${model.label}: checked "${p}…" — reads well, one small tweak suggested. ${sim}`;
+      return `Simulated review from ${model.label}: checked "${p}" — reads well, one small tweak suggested. ${sim}`;
     case 'image':
       return `Simulated image from ${model.label}: a picture of "${p}" would appear here. Add a key for a real image.`;
     case 'voice':
@@ -219,7 +234,7 @@ function simulatedOutput(step, task, model) {
         : `Simulated transcription from ${model.label}: "${p}" ${sim}`;
     case 'chat':
     default:
-      return `Simulated reply from ${model.label}: "${p}…" ${sim}`;
+      return `Simulated reply from ${model.label}: "${p}" ${sim}`;
   }
 }
 
@@ -471,7 +486,7 @@ export function formatLogText(log) {
     if (s.costUsd != null && s.status === 'completed') lines.push(`  cost: $${Number(s.costUsd).toFixed(5)} · latency: ${s.latencyMs}ms`);
     if (s.fallback?.note) lines.push(`  fallback: ${s.fallback.note}`);
     if (s.note) lines.push(`  note: ${s.note}`);
-    if (s.output) lines.push(`  output: ${trunc(String(s.output), 160)}`);
+    if (s.output) lines.push(`  output: ${truncateAtWord(String(s.output), 160)}`);
     if (s.legs) for (const l of s.legs) lines.push(`  leg ${l.label}: ${l.status} — ${l.model || 'no model'} · $${Number(l.costUsd || 0).toFixed(5)} · ${l.latencyMs || 0}ms`);
   }
   lines.push('');
@@ -482,4 +497,5 @@ export function formatLogText(log) {
 export default {
   WORKFLOW_TEMPLATES, getTemplate, buildCustomChain,
   previewWorkflow, runWorkflow, workflowTotals, exportLogJSON, formatLogText,
+  truncateAtWord,
 };

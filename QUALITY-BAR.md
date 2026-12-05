@@ -136,20 +136,39 @@ untested live flow is unfinished work.
     no key; real runs use the existing BYOK paths; STT steps cannot run
     inside a workflow (live mic belongs to the Single-route Run step) and
     stop the run with a plain-words error instead of failing silently.
+28. Workflow preview is always current: opening Custom chain with no
+    steps shows the honest empty state ("No steps yet — add steps…"),
+    never a previous template's steps; switching templates clears the
+    previous run's results, totals, log and export buttons; a custom
+    chain with no steps cannot be run (plain message instead).
+29. Workflow preview token estimates are real: chained steps estimate
+    from the actual workflow input text (outputs stay roughly
+    input-sized), so a non-empty step never shows "~0 in / ~1 out".
+30. Simulated chained outputs end at a word boundary: truncation backs
+    off to the last space and marks the cut with an ellipsis — no word
+    is ever cut in half ("Simulat", "fr" fragments are gone).
+31. One label, everywhere: the header button reads "API keys" on screen
+    and in the accessibility tree (matches the keys sheet).
+32. `truncateAtWord` is exported from orchestrate.js for reuse and is
+    covered by regression checks.
 
 ## Regression gate
 
-- `node tests/regression.mjs` — 140 pure-logic checks (catalogue, routing
+- `node tests/regression.mjs` — 145 pure-logic checks (catalogue, routing
   picks, paid exclusion, fallback chain order, health-down skip, score(),
   price math, receipt contents, `routeModel()` override re-derivation,
   swipe helpers, plus orchestration: templates, preview, simulated runs,
   parallel merge, branch paths, per-step fallback, custom-chain
-  validation, log helpers).
-- `node tests/e2e.spec.mjs` — 73 headless-Chromium checks at 390px (full
+  validation, log helpers, preview token estimates, word-boundary
+  truncation).
+- `node tests/e2e.spec.mjs` — 79 headless-Chromium checks at 390px (full
   user flows: 3 steps, route with no key, override reasons, Start over
   reset, compare, history, swipe mouse, no overflow, no page errors;
   boot-chip agreement; voice-picker TTS routing; Workflows mode —
-  template previews, simulated runs, run-log export, custom chain)
+  template previews, simulated runs, run-log export, custom chain;
+  empty custom-chain preview, template-switch result clearing,
+  preview token counts, whole-word simulated outputs, "API keys"
+  button label)
   plus desktop checks.
 - `node tests/smoke-live.mjs` — live production checks (homepage + assets
   200, `/api/health` answers with per-provider statuses, no real model

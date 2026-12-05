@@ -85,6 +85,9 @@ try {
   await page.waitForTimeout(400);
   check('mouse-drag swipe live goes to step 3', await page.locator('#step-3').evaluate((el) => el.classList.contains('active')));
   // Keys sheet live.
+  check('header button live reads "API keys" on screen and in the accessibility tree',
+    (await page.locator('#btn-keys').textContent()).trim() === 'API keys'
+    && (await page.locator('#btn-keys').getAttribute('aria-label')) === 'API keys');
   await page.click('#btn-keys');
   await page.waitForTimeout(300);
   check('keys sheet live with 5 provider fields', (await page.locator('#key-fields .key-row').count()) === 5);
@@ -113,6 +116,13 @@ try {
   await page.waitForTimeout(400);
   check('workflows mode live shows 4 templates', (await page.locator('#wf-templates .chip').count()) === 4);
   check('no overflow live at 390px in workflows mode', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  // Fix round: Custom chain with no steps shows the empty state, never
+  // the previous template's steps.
+  await page.click('#wf-templates [data-wf="custom"]');
+  await page.waitForTimeout(300);
+  check('custom chain live with no steps shows the empty state',
+    (await page.locator('#wf-steps').textContent()).includes('No steps yet')
+    && (await page.locator('#wf-steps .wf-step').count()) === 0);
   for (const [id, needle, label] of [['translate-doc', 'gpt-oss-120b', 'Translate'], ['make-ad', 'Google Cloud TTS', 'Make an ad'], ['research-brief', 'Long brief?', 'Research brief']]) {
     await page.click(`#wf-templates [data-wf="${id}"]`);
     await page.waitForTimeout(300);
@@ -121,6 +131,9 @@ try {
   }
   await page.click('#wf-templates [data-wf="translate-doc"]');
   await page.waitForTimeout(300);
+  // Fix round: preview token counts are real estimates, never "~0 in".
+  check('workflow preview live token counts are real, never "~0 in"',
+    !(await page.locator('#wf-steps').textContent()).includes('~0 in'));
   await page.click('#btn-wf-run-sim');
   await page.waitForTimeout(5000);
   check('simulated workflow run live completes with 4 per-step results', (await page.locator('#wf-results .wf-step').count()) === 4);
@@ -130,6 +143,21 @@ try {
   await page.click('#btn-wf-export');
   const dl = await dlPromise;
   check('run log live downloads as a JSON file', dl.suggestedFilename().startsWith('workflow-log-') && dl.suggestedFilename().endsWith('.json'), dl.suggestedFilename());
+  // Fix round: switching templates clears the previous run's results.
+  await page.click('#wf-templates [data-wf="make-ad"]');
+  await page.waitForTimeout(300);
+  check('switching templates live clears the previous run result',
+    (await page.locator('#wf-results').textContent()).trim() === ''
+    && await page.locator('#wf-totals').isHidden()
+    && await page.locator('#wf-log').isHidden()
+    && await page.locator('#btn-wf-export').isDisabled());
+  // Fix round: make-ad simulated run — chained outputs end on whole words.
+  await page.click('#btn-wf-run-sim');
+  await page.waitForTimeout(5000);
+  const adResults = await page.locator('#wf-results').textContent();
+  check('simulated make-ad run live completes with 3 steps', (await page.locator('#wf-results .wf-step').count()) === 3);
+  check('simulated chained outputs live end on whole words, never mid-word',
+    !adResults.includes('"Simulat"') && !adResults.includes(' fr would appear'), adResults.slice(0, 400));
   // Custom chain live: add 2 steps, use it, run simulated.
   await page.selectOption('#wf-add-type', 'chat');
   await page.click('#btn-wf-add-step');

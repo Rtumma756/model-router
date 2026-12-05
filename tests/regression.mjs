@@ -3,7 +3,7 @@
 import R from '../router.js';
 import O from '../orchestrate.js';
 const { route, routeModel, score, MODELS, PRICING, getModel, estimateCost, estimateLatency, estimateTokens, swipeDirection, isDragEndClick } = R;
-const { WORKFLOW_TEMPLATES, getTemplate, buildCustomChain, previewWorkflow, runWorkflow, workflowTotals, exportLogJSON, formatLogText } = O;
+const { WORKFLOW_TEMPLATES, getTemplate, buildCustomChain, previewWorkflow, runWorkflow, workflowTotals, exportLogJSON, formatLogText, truncateAtWord } = O;
 
 let failures = 0, count = 0;
 function check(name, ok, extra = '') {
@@ -208,6 +208,24 @@ check('orchestrate: research-brief has a branch step with a default path',
   pvRb.steps.find((s) => s.mode === 'branch')?.defaultGoto === 'summarise-short');
 check('orchestrate: preview with groq down re-routes the translate step',
   previewWorkflow(getTemplate('translate-doc'), { health: { groq: 'down' } }).steps.find((s) => s.id === 'translate').model !== 'gpt-oss-120b');
+check('orchestrate: preview chained steps show real token estimates from the input, never "~0 in"',
+  (() => {
+    const tokenSteps = pv.steps.filter((s) => (s.costEstimate?.note || '').includes('tokens'));
+    return tokenSteps.length > 0
+      && tokenSteps.every((s) => /~[1-9]\d* in \/ ~[1-9]\d* out tokens/.test(s.costEstimate.note));
+  })(),
+  pv.steps.map((s) => s.costEstimate?.note).join(' | '));
+check('orchestrate: preview estimates scale with the input text',
+  previewWorkflow(getTemplate('translate-doc'), { input: 'x'.repeat(400) }).steps
+    .find((s) => s.id === 'translate').costEstimate.note.includes('~100 in'));
+// ---- orchestration: word-boundary truncation (simulated outputs) ----
+check('orchestrate: truncateAtWord cuts at a word boundary, never mid-word',
+  truncateAtWord('one two three four five six seven eight', 20) === 'one two three four…'
+  && truncateAtWord('short text', 80) === 'short text'
+  && truncateAtWord('Simulated voiceover text that keeps going', 10) === 'Simulated…');
+check('orchestrate: truncateAtWord leaves short text untouched and handles one long word',
+  truncateAtWord('a'.repeat(100), 10) === 'a'.repeat(10) + '…'
+  && truncateAtWord('', 80) === '');
 check('orchestrate: preview never routes a paid model by default',
   [pv, pvAd, pvRb].every((p) => p.steps.every((s) => (s.legs || [s]).every((x) => !x.model || !getModel(x.model).paid))));
 
@@ -234,6 +252,10 @@ check('orchestrate: parallel merge keeps the best-quality leg (Nano Banana)',
   runAd.steps.find((s) => s.id === 'image').model === 'gemini-2.5-flash-image');
 check('orchestrate: make-ad voiceover is a TTS step with a simulated voiceover',
   /Simulated voiceover/.test(runAd.steps.find((s) => s.id === 'voiceover').output));
+check('orchestrate: simulated chained outputs never cut a word in half (UAT symptoms)',
+  !runAd.steps.find((s) => s.id === 'voiceover').output.includes('"Simulat"')
+  && !runAd.steps.find((s) => s.id === 'image').output.includes(' fr would appear'),
+  runAd.steps.find((s) => s.id === 'voiceover').output);
 const runRbShort = await runWorkflow(getTemplate('research-brief'), { fast: true });
 check('orchestrate: research-brief short input takes the short-summary path',
   runRbShort.status === 'completed'

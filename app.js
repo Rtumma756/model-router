@@ -507,6 +507,11 @@ $('#mode-workflows').addEventListener('click', () => setMode('workflows'));
 
 function currentWorkflowDef() {
   if (wfState.templateId === 'custom') {
+    // An empty chain has no steps to route. Return the empty custom
+    // template instead of buildCustomChain (which throws on empty), so
+    // the preview shows its honest empty state and never the previous
+    // template's steps.
+    if (wfState.customSteps.length === 0) return getTemplate('custom');
     return buildCustomChain(wfState.customSteps, { targetLanguage: $('#wf-lang').value });
   }
   return getTemplate(wfState.templateId);
@@ -520,6 +525,18 @@ function workflowOpts() {
 }
 function selectWorkflow(id) {
   wfState.templateId = id;
+  // A new template starts clean: the previous run's results belong to
+  // the old template and must not linger under the new preview.
+  wfState.lastLog = null;
+  $('#wf-results').innerHTML = '';
+  $('#wf-totals').classList.add('hidden');
+  $('#wf-totals').innerHTML = '';
+  const pre = $('#wf-log');
+  pre.classList.add('hidden');
+  pre.textContent = '';
+  $('#btn-wf-export').disabled = true;
+  $('#btn-wf-copy').disabled = true;
+  $('#wf-status').textContent = '';
   renderWorkflowTemplates();
   const def = currentWorkflowDef();
   $('#wf-input').value = def.inputDefault || '';
@@ -578,6 +595,7 @@ function defHasStt(def) {
 async function runWorkflowUI(real) {
   if (wfState.running) return;
   const def = currentWorkflowDef();
+  if (!def.steps.length) { $('#wf-status').textContent = 'Add steps to the chain first — a custom chain needs at least one step.'; return; }
   const input = $('#wf-input').value.trim();
   if (!input) { $('#wf-status').textContent = 'Add some input first — the first step needs something to work on.'; return; }
   if (real) {
