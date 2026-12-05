@@ -267,6 +267,9 @@ try {
   // green on production, including the deliberately-down provider case
   // (D02: Groq down reroutes translate to Gemini) — all simulated, no
   // keys, and it must not write jobs into the Jobs view.
+  await page.click('#mode-jobs');
+  await page.waitForTimeout(400);
+  const jobsBeforeScenarios = await page.locator('#jobs-list .job-row').count();
   await page.click('#mode-scenarios');
   await page.waitForTimeout(400);
   check('scenarios mode opens live', await page.locator('#scenarios').isVisible());
@@ -286,10 +289,15 @@ try {
   check('down-provider scenario D02 reroutes Groq-down to Gemini live', scenLive.includes('D02') && scenLive.includes('gemini-2.5-flash-lite'));
   await page.click('#mode-jobs');
   await page.waitForTimeout(400);
-  check('scenarios wrote no jobs live', (await page.locator('#jobs-list .job-row').count()) === 0);
+  check('scenarios wrote no jobs live', (await page.locator('#jobs-list .job-row').count()) === jobsBeforeScenarios,
+    `jobs before ${jobsBeforeScenarios}`);
   await page.click('#mode-route');
   await page.waitForTimeout(300);
   check('single-route flow still picks Groq gpt-oss-120b for Translate live', await (async () => {
+    // Mode switch keeps the step you were on — go back to step 1 first
+    // (same recovery as the local e2e), or the step-1 button is hidden.
+    await page.click('.step-dot[data-step="1"]');
+    await page.waitForTimeout(300);
     await page.click('[data-goto="2"]');
     await page.waitForTimeout(500);
     return (await page.locator('#route-model').textContent()).includes('gpt-oss-120b');

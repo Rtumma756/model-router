@@ -286,7 +286,7 @@ untested live flow is unfinished work.
   served app.js aborts a stalled health probe and guards the legacy
   migration at boot; served styles.css carries no spin animation;
   served scenarios.js 200 + Scenarios chip + app.js imports it).
-- `node tests/live-probe.mjs` — 74 headless-Chromium UI checks against
+- `node tests/live-probe.mjs` — 71 headless-Chromium UI checks against
   production (needs `node tests/proxy-relay.mjs` running first for egress):
   3 steps, route with no key, override, compare, history, swipe, health,
   boot-chip agreement, voice-picker TTS routing, Workflows mode
