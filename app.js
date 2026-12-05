@@ -1,9 +1,9 @@
 /* Model Router demo app — 3-step UI over router.js.
    Keys: BYOK only, localStorage, never sent anywhere except the provider
    the user chose. No key is needed to see a route. */
-import { route, routeModel, MODELS, getModel, estimateCost, estimateLatency, swipeDirection } from './router.js';
-import { WORKFLOW_TEMPLATES, getTemplate, buildCustomChain, previewWorkflow, runWorkflow, runTask, exportLogJSON } from './orchestrate.js';
-import { addJob, readJobs, clearJobs, jobTotals, migrateLegacyHistory } from './jobs.js';
+import { route, routeModel, MODELS, getModel, estimateCost, estimateLatency, swipeDirection } from './router.js?v=__BUILD_SHA__';
+import { WORKFLOW_TEMPLATES, getTemplate, buildCustomChain, previewWorkflow, runWorkflow, runTask, exportLogJSON } from './orchestrate.js?v=__BUILD_SHA__';
+import { addJob, readJobs, clearJobs, jobTotals, migrateLegacyHistory } from './jobs.js?v=__BUILD_SHA__';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -11,6 +11,10 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 const HEALTH_URL = '/api/health';
 const HEALTH_TTL = 5 * 60 * 1000;
+// A stalled probe must fail fast: on a flaky mobile connection a hung
+// fetch used to leave the health dots on "Checking…" forever. 8s is
+// generous for a probe that normally answers in ~1s.
+const HEALTH_TIMEOUT_MS = 8000;
 const LS_KEYS = 'model-router-keys';
 const LS_HEALTH = 'model-router-health';
 const LS_HISTORY = 'model-router-history';
@@ -55,8 +59,10 @@ const setKey = (provider, value) => { const k = getKeys(); if (value) k[provider
 async function fetchHealth() {
   const cached = loadJSON(LS_HEALTH, null);
   if (cached && Date.now() - cached.at < HEALTH_TTL) return cached;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
   try {
-    const r = await fetch(HEALTH_URL);
+    const r = await fetch(HEALTH_URL, { signal: controller.signal });
     if (!r.ok) throw new Error('health ' + r.status);
     const data = await r.json();
     const out = { at: Date.now(), providers: {} };
@@ -67,6 +73,8 @@ async function fetchHealth() {
     // Probe unreachable: every provider reads "unknown" and routing
     // proceeds by cost/quality as normal — health NEVER blocks routing.
     return { at: Date.now(), providers: {}, unreachable: true };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -90,6 +98,40 @@ function renderHealth(unreachable) {
     ? 'probe unreachable — routing on cost/quality'
     : state.healthCheckedAt ? 'checked ' + new Date(state.healthCheckedAt).toLocaleTimeString() : '';
 }
+
+// ---------- build version ----------
+// The deploy stamps the running build's short SHA into
+// <meta name="build-sha"> and writes the same SHA to version.json.
+// When the live build moves on, a phone holding a stale cached copy
+// shows a plain prompt to refresh — never an auto-reload, and never
+// a silent old build. Local/dev copies carry the __BUILD_SHA__
+// placeholder, so the check stays off there.
+const BUILD_SHA = document.querySelector('meta[name="build-sha"]')?.content || '';
+let pendingVersionSha = '';
+let dismissedVersionSha = '';
+async function checkVersion() {
+  if (!BUILD_SHA || BUILD_SHA === '__BUILD_SHA__') return;
+  let remote;
+  try {
+    const r = await fetch('version.json', { cache: 'no-store' });
+    if (!r.ok) return;
+    remote = await r.json();
+  } catch { return; } // offline / unreachable: stay silent, never block
+  const remoteSha = remote?.sha || remote?.short || '';
+  if (!remoteSha || remoteSha === BUILD_SHA || (remote?.short && remote.short === BUILD_SHA)) return;
+  if (remoteSha === dismissedVersionSha) return;
+  pendingVersionSha = remoteSha;
+  $('#version-banner').classList.remove('hidden');
+}
+$('#btn-version-refresh').addEventListener('click', () => location.reload());
+$('#btn-version-dismiss').addEventListener('click', () => {
+  dismissedVersionSha = pendingVersionSha;
+  $('#version-banner').classList.add('hidden');
+});
+// A stale tab that sat open in the background re-checks when it comes
+// back to the foreground — the moment a user would tap Jobs and wonder
+// why nothing happens.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 
 // ---------- steps / swipe ----------
 function gotoStep(n) {
@@ -822,7 +864,14 @@ $('#f-prompt').value = INITIAL_PROMPT;
 state.prompt = INITIAL_PROMPT;
 // One-time move of the old Step-3 history record into the shared jobs
 // record — after this there is exactly one record for every run.
-migrateLegacyHistory(localStorage, LS_HISTORY, LS_JOBS);
+// A corrupt legacy record must never kill the rest of boot: the
+// migration itself skips bad entries, and this guard is the backstop.
+try {
+  migrateLegacyHistory(localStorage, LS_HISTORY, LS_JOBS);
+} catch (e) {
+  console.warn('Legacy history could not be migrated — starting with an empty jobs record.', e);
+}
+checkVersion();
 refreshHealth();
 renderHistory();
 renderWorkflowTemplates();

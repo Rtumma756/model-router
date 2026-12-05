@@ -6,10 +6,16 @@
 <title>Model Router — pick the right AI model, every time</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%237dd3fc'/><path d='M9 17l5 5 9-11' stroke='%2308222f' stroke-width='3' fill='none'/></svg>">
 <meta name="description" content="A shared, pluggable routing module: free-first, health-aware, paid opt-in. Route by uptime, cost, quality and type of work.">
-<link rel="stylesheet" href="styles.css">
+<meta name="build-sha" content="__BUILD_SHA__">
+<link rel="stylesheet" href="styles.css?v=__BUILD_SHA__">
 </head>
 <body>
 <div id="app">
+  <div id="version-banner" class="version-banner hidden" role="status">
+    <span>A newer version of this app is available.</span>
+    <button id="btn-version-refresh" class="btn mini">Refresh to update</button>
+    <button id="btn-version-dismiss" class="btn mini ghost">Dismiss</button>
+  </div>
   <header class="topbar">
     <div>
       <h1>Model Router</h1>
@@ -237,6 +243,6 @@
   </div>
 </div>
 
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=__BUILD_SHA__"></script>
 </body>
 </html>

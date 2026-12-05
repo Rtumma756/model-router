@@ -20,6 +20,24 @@ const home = await get('/');
 check('homepage 200', home.status === 200, String(home.status));
 check('homepage has app title', home.text.includes('Model Router'));
 check('homepage references router.js + app.js', home.text.includes('router.js') && home.text.includes('app.js'));
+// Dec 5 cache-bust fix: every local asset URL carries ?v=<build SHA> so a
+// new deployment can never be served with an old cached script, and the
+// running build's SHA is in the page meta + version.json for the
+// stale-version banner. (The user's phone held a stale cached copy and
+// the Jobs tap did nothing.)
+check('homepage busts the cache: app.js + styles.css carry ?v=<sha>', /app\.js\?v=[0-9a-f]+/.test(home.text) && /styles\.css\?v=[0-9a-f]+/.test(home.text));
+const buildSha = (home.text.match(/<meta name="build-sha" content="([0-9a-f]+)">/) || [])[1] || '';
+check('homepage carries the build SHA meta', buildSha.length >= 7, buildSha);
+check('homepage has the stale-version banner (hidden until a newer build ships)', home.text.includes('id="version-banner"'));
+const vres = await fetch(BASE + '/version.json');
+check('version.json 200', vres.status === 200, String(vres.status));
+const vj = await vres.json();
+check('version.json carries sha + short + builtAt', typeof vj.sha === 'string' && typeof vj.short === 'string' && typeof vj.builtAt === 'string', JSON.stringify(vj).slice(0, 120));
+check('version.json short matches the homepage build-sha meta', vj.short === buildSha, `${vj.short} vs ${buildSha}`);
+const appText = (await get('/app.js')).text;
+check('served app.js aborts a stalled health probe (AbortController, 8s)', appText.includes('AbortController') && appText.includes('HEALTH_TIMEOUT_MS') && appText.includes('8000'));
+check('served app.js guards the legacy migration at boot', appText.includes('migrateLegacyHistory(localStorage, LS_HISTORY, LS_JOBS)') && appText.includes('Legacy history could not be migrated'));
+check('served app.js imports the modules with the cache-busting query', appText.includes("router.js?v=") && appText.includes("orchestrate.js?v=") && appText.includes("jobs.js?v="));
 check('homepage references the jobs module', home.text.includes('jobs.js'));
 for (const f of ['/router.js', '/orchestrate.js', '/jobs.js', '/app.js', '/styles.css']) {
   const r = await get(f);

@@ -78,6 +78,10 @@ try {
   // (v1 selected the Chat chip while the state was translate).
   check('fresh load selects the Translate chip (chip and state agree)', await page.locator('#type-row [data-type="translate"]').evaluate((el) => el.classList.contains('selected')));
   check('fresh load prompt is the translate sample', (await page.locator('#f-prompt').inputValue()) === 'Translate "Good morning, how are you?" into Spanish.');
+  // Dec 5 stale-version banner: on a dev build the meta carries the
+  // __BUILD_SHA__ placeholder, so the check stays off and the banner
+  // never shows.
+  check('stale-version banner stays hidden on a dev build (placeholder SHA)', await page.locator('#version-banner').isHidden());
   check('fresh load shows the target-language picker', await page.locator('#lang-row').isVisible());
   check('health dots render (6 providers)', (await page.locator('#health-dots .dot').count()) === 6);
   check('health shows up dots', (await page.locator('#health-dots .dot.up').count()) >= 1);
@@ -359,6 +363,29 @@ try {
   await desk.waitForTimeout(500);
   check('desktop no overflow', await desk.evaluate(() => document.documentElement.scrollWidth <= 1280));
   await desk.close();
+
+  // ---- Dec 5 phone bug: Jobs never loading on a stale cached copy ----
+  // A second browser profile seeded with the OLD history record — one
+  // good entry plus corrupt junk, exactly the shape a phone can hold
+  // after a half-written write — must still boot, migrate the good
+  // entry, and open Jobs with the migrated run listed.
+  const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await ctx2.addInitScript(() => {
+    localStorage.setItem('model-router-history', JSON.stringify([null, 'junk',
+      { type: 'translate', model: 'Groq gpt-oss-120b', costUsd: 0.00001, latencyMs: 450, fallback: false, simulated: true, at: '2026-12-05T10:00:00.000Z' }]));
+  });
+  const page2 = await ctx2.newPage();
+  page2.on('pageerror', (e) => errors.push('page2 pageerror: ' + e.message));
+  page2.on('console', (m) => { if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) errors.push('page2 console: ' + m.text()); });
+  await page2.goto(BASE + '/', { waitUntil: 'networkidle' });
+  await page2.waitForTimeout(600);
+  check('corrupt legacy history does not kill boot — home still renders', await page2.locator('text=Model Router').first().isVisible());
+  await page2.click('#mode-jobs');
+  await page2.waitForTimeout(400);
+  check('corrupt legacy history migrates the good entry — Jobs lists 1 run', (await page2.locator('#jobs-list .job-row').count()) === 1);
+  check('migrated job keeps the model label', (await page2.locator('#jobs-list').textContent()).includes('Groq gpt-oss-120b'));
+  check('stale-version banner stays hidden on the seeded profile too', await page2.locator('#version-banner').isHidden());
+  await ctx2.close();
 
   check('no page errors or console errors during the flow', errors.length === 0, errors.join(' | ').slice(0, 300));
 } catch (e) {

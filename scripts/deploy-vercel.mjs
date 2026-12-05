@@ -4,7 +4,7 @@
 // First run creates the project (projectSettings framework null); the
 // returned projectId is saved to scripts/.vercel-project.json for later runs.
 // Usage: node scripts/deploy-vercel.mjs
-import { execFile } from "node:child_process";
+import { execFile, execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -13,6 +13,36 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const TEAM_ID = "team_RioNrdga3Q1JDQxnbYBPW1HM";
 const VERCEL_CLI = "/opt/hatch/bin/vercel";
 const STATE_FILE = path.join(ROOT, "scripts", ".vercel-project.json");
+
+// Build version: the short commit SHA stamps every local asset URL
+// (?v=<sha>) and version.json, so a new deployment can never be served
+// with an old cached app.js/jobs.js/orchestrate.js/router.js — the
+// exact failure a phone hit on Dec 5 (stale cached copy, Jobs tap
+// doing nothing). The app reads the same SHA from
+// <meta name="build-sha"> and prompts to refresh when version.json
+// reports a newer one. Files on disk keep the __BUILD_SHA__
+// placeholder; the stamp happens in memory at deploy time only.
+const BUILD_TOKEN = "__BUILD_SHA__";
+let buildSha = "";
+let buildShort = "";
+try {
+  buildSha = execSync("git rev-parse HEAD", { cwd: ROOT, encoding: "utf-8" }).trim();
+  buildShort = execSync("git rev-parse --short HEAD", { cwd: ROOT, encoding: "utf-8" }).trim();
+} catch {
+  buildShort = "dev-" + Date.now().toString(36);
+  buildSha = buildShort;
+}
+console.log(`Build version: ${buildShort} (${buildSha})`);
+
+// Text extensions that may carry the build token. Binary files (none in
+// this repo today) are never re-encoded.
+const TEXT_EXTS = new Set([".html", ".js", ".css", ".md", ".json", ".txt"]);
+function stamp(buf, rel) {
+  if (!TEXT_EXTS.has(path.extname(rel))) return buf;
+  const text = buf.toString("utf-8");
+  if (!text.includes(BUILD_TOKEN)) return buf;
+  return Buffer.from(text.split(BUILD_TOKEN).join(buildShort), "utf-8");
+}
 
 // Linux caps a single argv string at 128KB, and create_deployment inlines
 // every text file into one --arguments-json argument. Files over this
@@ -25,7 +55,9 @@ const INLINE_LIMIT = 32 * 1024;
 const UPLOAD_LIMIT = 90 * 1024;
 
 const EXCLUDE_DIRS = new Set(["node_modules", ".git", "tests"]);
-const EXCLUDE_FILES = new Set(["scripts/deploy-vercel.mjs", "scripts/.vercel-project.json"]);
+// version.json is generated fresh at deploy time (see below), never
+// read from disk — a stale copy on disk must not ship.
+const EXCLUDE_FILES = new Set(["scripts/deploy-vercel.mjs", "scripts/.vercel-project.json", "version.json"]);
 
 function listFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -68,7 +100,7 @@ const files = listFiles(ROOT).sort();
 console.log(`Uploading ${files.length} files...`);
 const deploymentFiles = [];
 for (const rel of files) {
-  const buf = fs.readFileSync(path.join(ROOT, rel));
+  const buf = stamp(fs.readFileSync(path.join(ROOT, rel)), rel);
   if (buf.length > INLINE_LIMIT) {
     if (buf.length > UPLOAD_LIMIT) throw new Error(`${rel} is ${buf.length} bytes — too large for a single upload_file call; split it first.`);
     const sha = createHash("sha1").update(buf).digest("hex");
@@ -84,6 +116,15 @@ for (const rel of files) {
     deploymentFiles.push({ file: rel, data: buf.toString("utf-8"), encoding: "utf-8" });
   }
 }
+
+// version.json — the running build's identity, generated per deploy so
+// the app can tell a stale cached copy from the live one.
+deploymentFiles.push({
+  file: "version.json",
+  data: JSON.stringify({ sha: buildSha, short: buildShort, builtAt: new Date().toISOString() }, null, 2),
+  encoding: "utf-8",
+});
+console.log(`  + version.json (${buildShort})`);
 
 console.log("Creating production deployment...");
 const body = { name: "model-router", target: "production", files: deploymentFiles };

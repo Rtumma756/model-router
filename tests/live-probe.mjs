@@ -208,6 +208,55 @@ try {
   check('/api/health answers live with per-provider statuses',
     health.status === 200 && Array.isArray(health.body.providers) && health.body.providers.length >= 6,
     'providers=' + (health.body.providers || []).length);
+  // Dec 5 cache-bust fix: the served page must carry the build SHA in
+  // the meta + ?v= asset URLs, and version.json must agree — otherwise
+  // a phone can keep running a stale cached copy and the Jobs tap does
+  // nothing (the Dec 5 phone report).
+  const ver = await page.evaluate(async () => {
+    const meta = document.querySelector('meta[name="build-sha"]')?.content || '';
+    const v = await (await fetch('/version.json', { cache: 'no-store' })).json();
+    const html = await (await fetch('/')).text();
+    return { meta, short: v.short || '', hasV: /app\.js\?v=[0-9a-f]+/.test(html) && /styles\.css\?v=[0-9a-f]+/.test(html) };
+  });
+  check('live build SHA: page meta matches version.json', ver.meta.length >= 7 && ver.meta === ver.short, `${ver.meta} vs ${ver.short}`);
+  check('live index.html busts the cache (?v=<sha> on app.js + styles.css)', ver.hasV);
+  check('stale-version banner stays hidden on the current build', await page.locator('#version-banner').isHidden());
+  // Dec 5 phone bug, seeded profile: the OLD history key with one good
+  // entry + corrupt junk must still boot and open Jobs with the
+  // migrated run — the shape a phone can hold after a half-written write.
+  const ctxSeed = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await ctxSeed.addInitScript(() => {
+    localStorage.setItem('model-router-history', JSON.stringify([null, 'junk',
+      { type: 'translate', model: 'Groq gpt-oss-120b', costUsd: 0.00001, latencyMs: 450, fallback: false, simulated: true, at: '2026-12-05T10:00:00.000Z' }]));
+  });
+  const pageSeed = await ctxSeed.newPage();
+  pageSeed.on('pageerror', (e) => { console.log('  PAGEERROR (seeded) ' + e.message); failures++; });
+  await pageSeed.goto(BASE + '/', { waitUntil: 'networkidle' });
+  await pageSeed.waitForTimeout(1200);
+  check('seeded corrupt legacy history boots live', await pageSeed.locator('text=Model Router').first().isVisible());
+  await pageSeed.click('#mode-jobs');
+  await pageSeed.waitForTimeout(400);
+  check('seeded corrupt legacy history opens Jobs with the migrated run live', (await pageSeed.locator('#jobs-list .job-row').count()) === 1
+    && (await pageSeed.locator('#jobs-list').textContent()).includes('Groq gpt-oss-120b'));
+  await ctxSeed.close();
+  // Dec 5 health-probe fix: with /api/health stalled 20s, the probe
+  // must fail fast into the unreachable path (~8s), never hang.
+  const ctxSlow = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const pageSlow = await ctxSlow.newPage();
+  await pageSlow.route('**/api/health', async (route) => {
+    await new Promise((r) => setTimeout(r, 20000));
+    try { await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ providers: [] }) }); } catch { /* client already aborted */ }
+  });
+  await pageSlow.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+  let unreachableInTime = false;
+  try {
+    await pageSlow.waitForFunction(
+      () => (document.querySelector('#health-time')?.textContent || '').includes('probe unreachable'),
+      { timeout: 12000 });
+    unreachableInTime = true;
+  } catch { /* timed out — the probe hung */ }
+  check('stalled health probe fails fast (unreachable text within ~12s, not a hang)', unreachableInTime);
+  await ctxSlow.close();
   // Desktop live.
   const desk = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await desk.goto(BASE + '/', { waitUntil: 'networkidle' });

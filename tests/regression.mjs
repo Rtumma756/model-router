@@ -361,6 +361,15 @@ check('jobs: migrated job keeps the model label + cost + latency',
   migrated.kind === 'single' && migrated.models.includes('Groq gpt-oss-120b') && migrated.latencyMs === 450);
 check('jobs: migration removes the legacy key', mem2.getItem('model-router-history') === null);
 check('jobs: migration is a no-op when there is nothing to move', migrateLegacyHistory(mem2) === 0);
+const mem4 = memoryStorage();
+mem4.setItem('model-router-history', JSON.stringify([null, 'junk', 42,
+  { type: 'translate', model: 'Groq gpt-oss-120b', costUsd: 0.00001, latencyMs: 450, fallback: false, simulated: true, at: '2026-12-05T10:00:00.000Z' }]));
+check('jobs: migration skips corrupt legacy entries and still migrates the good ones', migrateLegacyHistory(mem4) === 1);
+check('jobs: migration with corrupt entries still removes the legacy key', mem4.getItem('model-router-history') === null && readJobs(mem4).length === 1
+  && readJobs(mem4)[0].models.includes('Groq gpt-oss-120b'));
+const mem5 = memoryStorage();
+mem5.setItem('model-router-history', JSON.stringify([null, 'junk']));
+check('jobs: all-corrupt legacy history migrates 0 and still clears the key', migrateLegacyHistory(mem5) === 0 && mem5.getItem('model-router-history') === null);
 const mem3 = memoryStorage();
 for (let i = 0; i < 55; i++) addJob(mem3, { ...one, id: `wf-cap-${i}` });
 check('jobs: store caps at 50 entries', readJobs(mem3).length === 50);

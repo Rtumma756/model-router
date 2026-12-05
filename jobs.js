@@ -150,30 +150,37 @@ export function migrateLegacyHistory(storage, legacyKey = 'model-router-history'
   if (!Array.isArray(legacy) || legacy.length === 0) return 0;
   let moved = 0;
   for (const h of legacy) {
-    const cost = typeof h.costUsd === 'number' ? h.costUsd : 0;
-    const log = {
-      id: `wf-legacy-${moved}-${Date.now().toString(36)}`,
-      kind: 'single',
-      workflowId: 'single',
-      workflowName: `Single ${h.type || 'chat'} call`,
-      startedAt: h.at || null,
-      finishedAt: h.at || null,
-      simulated: h.simulated === true,
-      status: 'completed',
-      steps: [{
-        id: 'step-1', label: h.type || 'chat', type: h.type || 'chat', mode: 'sequence',
-        status: 'completed', simulated: h.simulated === true,
-        model: h.modelId || null, provider: null,
-        costUsd: cost, latencyMs: h.latencyMs || 0, output: '',
-        fallback: { tried: [], note: h.fallback ? 'Fell back to the next model in the chain.' : null },
-      }],
-      totals: { costUsd: cost, latencyMs: h.latencyMs || 0, fallbacks: h.fallback ? 1 : 0, stepsRun: 1, stepsSkipped: 0 },
-    };
-    // The old record kept the model LABEL (e.g. "Groq gpt-oss-120b");
-    // keep it as the step label so the migrated row still reads right.
-    if (typeof h.model === 'string') log.steps[0].modelLabel = h.model;
-    addJob(storage, log, jobsKey);
-    moved++;
+    // A corrupt entry (null, a string, a half-written record) must never
+    // kill the migration — or the boot that runs it. Skip it, keep
+    // migrating the rest; the legacy key is still removed below so a bad
+    // entry cannot wedge every later boot.
+    if (!h || typeof h !== 'object') continue;
+    try {
+      const cost = typeof h.costUsd === 'number' ? h.costUsd : 0;
+      const log = {
+        id: `wf-legacy-${moved}-${Date.now().toString(36)}`,
+        kind: 'single',
+        workflowId: 'single',
+        workflowName: `Single ${h.type || 'chat'} call`,
+        startedAt: h.at || null,
+        finishedAt: h.at || null,
+        simulated: h.simulated === true,
+        status: 'completed',
+        steps: [{
+          id: 'step-1', label: h.type || 'chat', type: h.type || 'chat', mode: 'sequence',
+          status: 'completed', simulated: h.simulated === true,
+          model: h.modelId || null, provider: null,
+          costUsd: cost, latencyMs: h.latencyMs || 0, output: '',
+          fallback: { tried: [], note: h.fallback ? 'Fell back to the next model in the chain.' : null },
+        }],
+        totals: { costUsd: cost, latencyMs: h.latencyMs || 0, fallbacks: h.fallback ? 1 : 0, stepsRun: 1, stepsSkipped: 0 },
+      };
+      // The old record kept the model LABEL (e.g. "Groq gpt-oss-120b");
+      // keep it as the step label so the migrated row still reads right.
+      if (typeof h.model === 'string') log.steps[0].modelLabel = h.model;
+      addJob(storage, log, jobsKey);
+      moved++;
+    } catch { /* one bad entry never stops the rest */ }
   }
   try { storage.removeItem(legacyKey); } catch { /* already gone */ }
   return moved;
