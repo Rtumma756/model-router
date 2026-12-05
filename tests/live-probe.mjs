@@ -1,0 +1,100 @@
+/* Live UI probe — NOT part of the regression suite (it hits production).
+   Verifies the deployed app's UI in headless Chromium: 3 steps, route
+   with no key, override, compare, history, swipe, no overflow, health.
+   Needs the CONNECT relay first:
+   `node tests/proxy-relay.mjs` in another shell, then `node tests/live-probe.mjs`.
+   Exit 0 = green. */
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+let chromium;
+try {
+  ({ chromium } = require('playwright'));
+} catch {
+  ({ chromium } = require('/home/hatch/workspace/ad-maker/node_modules/playwright'));
+}
+
+const BASE = process.env.LIVE_URL || 'https://model-router-rtumma756.vercel.app';
+let failures = 0, count = 0;
+function check(name, ok, extra = '') {
+  count++;
+  console.log((ok ? '  PASS ' : '  FAIL ') + name + (extra ? ' — ' + extra : ''));
+  if (!ok) failures++;
+}
+
+// Needs the CONNECT relay for egress: run `node tests/proxy-relay.mjs`
+// in another shell first, then this script.
+const browser = await chromium.launch({ channel: 'chromium', args: ['--proxy-server=http://127.0.0.1:3129'] });
+const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+const errors = [];
+page.on('pageerror', (e) => { console.log('  PAGEERROR ' + e.message); failures++; });
+page.on('console', (m) => { if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) errors.push(m.text()); });
+try {
+  await page.goto(BASE + '/', { waitUntil: 'networkidle' });
+  await page.waitForTimeout(1500);
+  check('home renders live', await page.locator('text=Model Router').first().isVisible());
+  check('7 task-type chips live', (await page.locator('#type-row .chip').count()) === 7);
+  check('health dots render live', (await page.locator('#health-dots .dot').count()) === 6);
+  check('health dots are up/unknown, never all down', (await page.locator('#health-dots .dot.down').count()) < 6);
+  check('no overflow live at 390px', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  // Step 2 with NO key.
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(600);
+  check('route pick live with no key', (await page.locator('#route-model').textContent()).includes('gpt-oss-120b'));
+  check('four reasons live', (await page.locator('#route-reasons .reason').count()) === 4);
+  check('receipt live with fallback chain', (await page.locator('#route-receipt').textContent()).includes('Fallback chain'));
+  check('price table live incl. Nano Banana retirement', (await page.locator('#price-table').textContent()).includes('Mar 15, 2027'));
+  check('alternates live', (await page.locator('#alternates .alt').count()) >= 1);
+  // Override.
+  await page.locator('#alternates [data-override]').first().click();
+  await page.waitForTimeout(300);
+  check('override works live', /Gemini|OpenRouter|Mistral/.test(await page.locator('#route-model').textContent()));
+  // Step 3: no-key state, simulated run, history, compare.
+  await page.click('[data-goto="3"]');
+  await page.waitForTimeout(500);
+  check('no-key note live', (await page.locator('#run-note').textContent()).includes('No key'));
+  await page.click('#btn-simulate');
+  await page.waitForTimeout(1800);
+  check('simulated run result live', await page.locator('#run-result').isVisible());
+  check('measured cost + latency live', (await page.locator('#run-measured').textContent()).includes('latency'));
+  check('history logs the run live', (await page.locator('#history-list .hist').count()) === 1);
+  await page.click('#btn-compare');
+  await page.waitForTimeout(300);
+  check('compare renders live', (await page.locator('#compare-out .cmp-cell').count()) === 2);
+  check('no overflow live on step 3', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  // Swipe with mouse drag live.
+  await page.click('.step-dot[data-step="2"]');
+  await page.waitForTimeout(300);
+  await page.mouse.move(300, 400);
+  await page.mouse.down();
+  await page.mouse.move(150, 400, { steps: 12 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  check('mouse-drag swipe live goes to step 3', await page.locator('#step-3').evaluate((el) => el.classList.contains('active')));
+  // Keys sheet live.
+  await page.click('#btn-keys');
+  await page.waitForTimeout(300);
+  check('keys sheet live with 5 provider fields', (await page.locator('#key-fields .key-row').count()) === 5);
+  await page.click('#btn-close-keys');
+  // /api/health live via the page's own fetch (same origin).
+  const health = await page.evaluate(async () => {
+    const r = await fetch('/api/health');
+    return { status: r.status, body: await r.json() };
+  });
+  check('/api/health answers live with per-provider statuses',
+    health.status === 200 && Array.isArray(health.body.providers) && health.body.providers.length >= 6,
+    'providers=' + (health.body.providers || []).length);
+  // Desktop live.
+  const desk = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await desk.goto(BASE + '/', { waitUntil: 'networkidle' });
+  await desk.waitForTimeout(800);
+  check('desktop no overflow live', await desk.evaluate(() => document.documentElement.scrollWidth <= 1280));
+  await desk.close();
+  check('no page/console errors live', errors.length === 0, errors.join(' | ').slice(0, 300));
+} catch (e) {
+  console.log('  FAIL probe threw: ' + (e && e.message));
+  failures++;
+} finally {
+  await browser.close();
+}
+console.log(`\n${count - failures}/${count} passed`);
+process.exit(failures ? 1 : 0);

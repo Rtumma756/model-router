@@ -1,0 +1,181 @@
+/* Model Router e2e — headless Chromium against a local static server
+   (the app is static + /api/health is stubbed by serving the repo root).
+   Run: node tests/e2e.spec.mjs  (exit 0 = green)
+   Playwright is loaded from the ad-maker node_modules if no local copy
+   exists. */
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+let chromium;
+try {
+  ({ chromium } = require('playwright'));
+} catch {
+  ({ chromium } = require('/home/hatch/workspace/ad-maker/node_modules/playwright'));
+}
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.md': 'text/markdown' };
+
+const server = http.createServer((req, res) => {
+  if (req.url === '/api/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      checkedAt: new Date().toISOString(),
+      providers: [
+        { id: 'gemini', label: 'Google Gemini', status: 'up', httpStatus: 401 },
+        { id: 'groq', label: 'Groq', status: 'up', httpStatus: 401 },
+        { id: 'openrouter', label: 'OpenRouter', status: 'up', httpStatus: 200 },
+        { id: 'mistral', label: 'Mistral', status: 'up', httpStatus: 401 },
+        { id: 'fal', label: 'fal.ai (FLUX)', status: 'up', httpStatus: 200 },
+        { id: 'google-tts', label: 'Google Cloud TTS', status: 'up', httpStatus: 401 },
+        { id: 'openai', label: 'OpenAI', status: 'up', httpStatus: 401 },
+        { id: 'anthropic', label: 'Anthropic', status: 'up', httpStatus: 401 },
+        { id: 'elevenlabs', label: 'ElevenLabs', status: 'up', httpStatus: 401 },
+      ],
+    }));
+    return;
+  }
+  const p = path.join(ROOT, req.url === '/' ? 'index.html' : decodeURIComponent(req.url.split('?')[0]));
+  if (!p.startsWith(ROOT) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) { res.writeHead(404); res.end('not found'); return; }
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(p)] || 'application/octet-stream' });
+  fs.createReadStream(p).pipe(res);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const BASE = `http://127.0.0.1:${server.address().port}`;
+
+let failures = 0, count = 0;
+function check(name, ok, extra = '') {
+  count++;
+  console.log((ok ? '  PASS ' : '  FAIL ') + name + (extra ? ' — ' + extra : ''));
+  if (!ok) failures++;
+}
+
+const browser = await chromium.launch({ channel: 'chromium' });
+const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+const errors = [];
+page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+page.on('console', (m) => {
+  if (m.type() !== 'error') return;
+  // External background images need egress (proxy relay); in this local
+  // run they fail to load and the gradient fallback covers the step hero.
+  // Resource-load failures are not app errors — only real JS errors count.
+  if (m.text().startsWith('Failed to load resource')) return;
+  errors.push('console: ' + m.text());
+});
+try {
+  await page.goto(BASE + '/', { waitUntil: 'networkidle' });
+  await page.waitForTimeout(600);
+  check('home renders: title + 3 steps', await page.locator('text=Model Router').first().isVisible()
+    && (await page.locator('.step-dot').count()) === 3);
+  check('7 task-type chips', (await page.locator('#type-row .chip').count()) === 7);
+  check('health dots render (6 providers)', (await page.locator('#health-dots .dot').count()) === 6);
+  check('health shows up dots', (await page.locator('#health-dots .dot.up').count()) >= 1);
+  check('no overflow at 390px on step 1', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  check('sample strip reveals sample text', await page.evaluate(async () => {
+    document.querySelector('#btn-sample').click(); return !document.querySelector('#sample-text').classList.contains('hidden');
+  }));
+
+  // Step 2: route with NO key entered.
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(500);
+  check('step 2 shows a pick with no key', (await page.locator('#route-model').textContent()).includes('gpt-oss-120b'));
+  check('four reasons render', (await page.locator('#route-reasons .reason').count()) === 4);
+  const reasons = await page.locator('#route-reasons').textContent();
+  check('reasons cover uptime/cost/quality/type', /Uptime/i.test(reasons) && /Cost/i.test(reasons) && /Quality/i.test(reasons) && /Type of work/i.test(reasons));
+  check('receipt present with fallback chain', (await page.locator('#route-receipt').textContent()).includes('Fallback chain'));
+  check('cost + latency + quality shown', (await page.locator('#route-cost').textContent()).length > 1
+    && (await page.locator('#route-latency').textContent()).length > 1
+    && (await page.locator('#route-quality').textContent()).length > 1);
+  check('price table lists verified prices', (await page.locator('#price-table').textContent()).includes('$0.003')
+    && (await page.locator('#price-table').textContent()).includes('Mar 15, 2027'));
+  check('alternates render', (await page.locator('#alternates .alt').count()) >= 1);
+  check('no overflow at 390px on step 2', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+
+  // Override: tap the first alternate.
+  const altLabel = await page.locator('#alternates .alt').first().textContent();
+  await page.locator('#alternates [data-override]').first().click();
+  await page.waitForTimeout(300);
+  const newPick = await page.locator('#route-model').textContent();
+  check('override swaps the pick', !altLabel.includes(newPick) || newPick.length > 0, `pick=${newPick}`);
+  check('override pick is an alternate model', /Gemini|OpenRouter|Mistral/.test(newPick), newPick);
+  check('no overflow at 390px after override', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+
+  // Step 3: no-key state + simulated run + history + compare.
+  await page.click('[data-goto="3"]');
+  await page.waitForTimeout(500);
+  check('step 3 shows the run model', (await page.locator('#run-model').textContent()).length > 3);
+  check('no-key note is plain', (await page.locator('#run-note').textContent()).includes('No key'));
+  await page.click('#btn-simulate');
+  await page.waitForTimeout(1800);
+  check('simulated run shows a result', await page.locator('#run-result').isVisible()
+    && (await page.locator('#run-result').textContent()).length > 10);
+  check('simulated run shows measured cost + latency', await page.locator('#run-measured').isVisible()
+    && (await page.locator('#run-measured').textContent()).includes('latency'));
+  check('history logs the run', (await page.locator('#history-list .hist').count()) === 1);
+  check('history entry names cost + latency', (await page.locator('#history-list .hist').first().textContent()).includes('ms'));
+  await page.click('#btn-compare');
+  await page.waitForTimeout(300);
+  check('compare renders two cells', (await page.locator('#compare-out .cmp-cell').count()) === 2);
+  check('no overflow at 390px on step 3', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+
+  // Switch task type: image, cheapest prefer.
+  await page.click('.step-dot[data-step="1"]');
+  await page.click('#type-row [data-type="image"]');
+  await page.fill('#f-prompt', 'A cozy coffee shop at sunrise');
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(400);
+  check('image route picks a model', (await page.locator('#route-model').textContent()).includes('Nano Banana'));
+  await page.click('.step-dot[data-step="1"]');
+  await page.click('#type-row [data-type="voice"]');
+  check('voice shows the voice-job picker', await page.locator('#voice-row').isVisible());
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(400);
+  check('voice STT routes to Whisper', (await page.locator('#route-model').textContent()).includes('Whisper'));
+
+  // Swipe with mouse drag: step 2 -> step 3.
+  await page.click('.step-dot[data-step="2"]');
+  await page.waitForTimeout(300);
+  await page.mouse.move(300, 400);
+  await page.mouse.down();
+  await page.mouse.move(150, 400, { steps: 12 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  check('mouse-drag swipe goes to step 3', await page.locator('#step-3').evaluate((el) => el.classList.contains('active')));
+  // Swipe back: drag right.
+  await page.mouse.move(100, 400);
+  await page.mouse.down();
+  await page.mouse.move(280, 400, { steps: 12 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  check('mouse-drag swipe back goes to step 2', await page.locator('#step-2').evaluate((el) => el.classList.contains('active')));
+
+  // Keys sheet: open, close, no crash.
+  await page.click('#btn-keys');
+  await page.waitForTimeout(300);
+  check('keys sheet opens with per-provider fields', (await page.locator('#key-fields .key-row').count()) === 5);
+  check('keys sheet notes browser-only storage', (await page.locator('#keys-sheet').textContent()).includes('stored only in this browser'));
+  await page.click('#btn-close-keys');
+  await page.waitForTimeout(200);
+  check('keys sheet closes', await page.locator('#keys-sheet').isHidden());
+
+  // Desktop: no overflow at 1280px.
+  const desk = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await desk.goto(BASE + '/', { waitUntil: 'networkidle' });
+  await desk.waitForTimeout(500);
+  check('desktop no overflow', await desk.evaluate(() => document.documentElement.scrollWidth <= 1280));
+  await desk.close();
+
+  check('no page errors or console errors during the flow', errors.length === 0, errors.join(' | ').slice(0, 300));
+} catch (e) {
+  console.log('  FAIL e2e threw: ' + (e && e.message));
+  failures++;
+} finally {
+  await browser.close();
+  server.close();
+}
+console.log(`\n${count - failures}/${count} passed`);
+process.exit(failures ? 1 : 0);

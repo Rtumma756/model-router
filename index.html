@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Model Router — pick the right AI model, every time</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%237dd3fc'/><path d='M9 17l5 5 9-11' stroke='%2308222f' stroke-width='3' fill='none'/></svg>">
+<meta name="description" content="A shared, pluggable routing module: free-first, health-aware, paid opt-in. Route by uptime, cost, quality and type of work.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div>
+      <h1>Model Router</h1>
+      <p class="tag">Free first · health-aware · paid opt-in only</p>
+    </div>
+    <button id="btn-keys" class="btn ghost" aria-label="API keys">Keys</button>
+  </header>
+
+  <div id="health-bar" aria-label="Provider health">
+    <span class="health-title">Providers</span>
+    <span id="health-dots" class="health-dots">Checking…</span>
+    <span id="health-time" class="muted"></span>
+    <button id="btn-health" class="btn mini">Refresh</button>
+  </div>
+
+  <nav class="stepper" aria-label="Steps">
+    <button class="step-dot active" data-step="1" aria-label="Step 1 Task"><span>1</span>Task</button>
+    <button class="step-dot" data-step="2" aria-label="Step 2 Route"><span>2</span>Route</button>
+    <button class="step-dot" data-step="3" aria-label="Step 3 Run"><span>3</span>Run</button>
+  </nav>
+
+  <main id="steps">
+    <!-- STEP 1 -->
+    <section id="step-1" class="step active" data-bg="1">
+      <div class="step-hero"><div class="anim-orb" aria-hidden="true"></div>
+        <h2>1 · What are you doing?</h2>
+        <p>Pick the kind of work. The router does the rest.</p>
+      </div>
+      <div id="type-row" class="chips" role="group" aria-label="Task type">
+        <button class="chip selected" data-type="chat">Chat</button>
+        <button class="chip" data-type="code">Code</button>
+        <button class="chip" data-type="translate">Translate</button>
+        <button class="chip" data-type="summarise">Summarise</button>
+        <button class="chip" data-type="reason">Reason</button>
+        <button class="chip" data-type="image">Image</button>
+        <button class="chip" data-type="voice">Voice</button>
+      </div>
+      <label class="field-label" for="f-prompt">Your prompt</label>
+      <textarea id="f-prompt" rows="3" placeholder="e.g. Translate this note into Spanish…">Translate "Good morning, how are you?" into Spanish.</textarea>
+      <div id="lang-row" class="field-row">
+        <label for="f-lang">Target language</label>
+        <select id="f-lang">
+          <option value="Spanish">Spanish</option><option value="French">French</option>
+          <option value="German">German</option><option value="Hindi">Hindi</option>
+          <option value="Telugu">Telugu</option><option value="Gujarati">Gujarati</option>
+          <option value="Tamil">Tamil</option><option value="Portuguese">Portuguese</option>
+          <option value="Japanese">Japanese</option>
+        </select>
+      </div>
+      <div id="voice-row" class="field-row hidden">
+        <label for="f-voice-need">Voice job</label>
+        <select id="f-voice-need">
+          <option value="stt">Speech to text</option>
+          <option value="tts">Text to speech</option>
+        </select>
+      </div>
+      <div class="field-row">
+        <label>Prefer</label>
+        <div id="prefer-row" class="chips small" role="group" aria-label="Preference">
+          <button class="chip selected" data-prefer="best">Best</button>
+          <button class="chip" data-prefer="cheapest">Cheapest</button>
+          <button class="chip" data-prefer="fastest">Fastest</button>
+        </div>
+      </div>
+      <label class="toggle"><input type="checkbox" id="f-allow-paid"> Include paid models <span class="badge-paid">paid — opt-in</span></label>
+      <p class="muted small">Default: free tiers only. Paid models never route unless you opt in here.</p>
+      <div class="sample-strip">
+        <button id="btn-sample" class="btn ghost">▶ See a sample route</button>
+        <p id="sample-text" class="muted small hidden">Translate → Groq gpt-oss-120b, $0.00, ~0.5s. Free tier, proven in JusTalk. Try it: tap Next.</p>
+      </div>
+      <div class="nav-row"><span></span><button class="btn primary" data-goto="2">Next: see the route →</button></div>
+    </section>
+
+    <!-- STEP 2 -->
+    <section id="step-2" class="step" data-bg="2">
+      <div class="step-hero"><div class="anim-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <h2>2 · The route</h2>
+        <p>Why this model — uptime, cost, quality, type.</p>
+      </div>
+      <div id="route-card" class="card">
+        <div class="route-pick">
+          <div><div class="muted small">Routed to</div><div id="route-model" class="big">—</div>
+          <div id="route-provider" class="muted">—</div></div>
+          <div class="route-stats">
+            <div><span class="muted small">Cost</span><b id="route-cost">—</b></div>
+            <div><span class="muted small">Latency</span><b id="route-latency">—</b></div>
+            <div><span class="muted small">Quality</span><b id="route-quality">—</b></div>
+          </div>
+        </div>
+        <div id="route-reasons" class="reasons"></div>
+        <details id="receipt-details"><summary>Why this model — full receipt</summary><pre id="route-receipt"></pre></details>
+        <div id="route-chain" class="muted small"></div>
+      </div>
+      <h3>Alternates — tap to override</h3>
+      <div id="alternates" class="alt-list"></div>
+      <h3>Prices the router used <span class="muted small">(verified Dec 4, 2026)</span></h3>
+      <div id="price-table" class="price-table"></div>
+      <div class="nav-row"><button class="btn ghost" data-goto="1">← Back</button><button class="btn primary" data-goto="3">Next: run it →</button></div>
+    </section>
+
+    <!-- STEP 3 -->
+    <section id="step-3" class="step" data-bg="3">
+      <div class="step-hero"><div class="anim-ring" aria-hidden="true"></div>
+        <h2>3 · Run it</h2>
+        <p>Real call with your key — or a simulated run, no key needed.</p>
+      </div>
+      <div id="run-card" class="card">
+        <div class="muted small">Running with</div>
+        <div id="run-model" class="big">—</div>
+        <div id="run-note" class="muted small"></div>
+        <div class="run-actions">
+          <button id="btn-run" class="btn primary">Run</button>
+          <button id="btn-simulate" class="btn ghost">Simulated run (no key)</button>
+        </div>
+        <div id="run-status" class="muted" aria-live="polite"></div>
+        <div id="run-result" class="result hidden"></div>
+        <div id="run-measured" class="measured hidden"></div>
+        <div id="run-fallback" class="fallback-note hidden"></div>
+      </div>
+      <h3>Compare — same prompt, 2 models</h3>
+      <div class="card compare">
+        <div class="field-row"><label for="cmp-a">Model A</label><select id="cmp-a"></select></div>
+        <div class="field-row"><label for="cmp-b">Model B</label><select id="cmp-b"></select></div>
+        <button id="btn-compare" class="btn ghost">Compare (simulated)</button>
+        <div id="compare-out" class="compare-out"></div>
+      </div>
+      <h3>History <button id="btn-clear-history" class="btn mini">Clear</button></h3>
+      <div id="history-list" class="history"></div>
+      <div class="nav-row"><button class="btn ghost" data-goto="2">← Back to route</button><button class="btn ghost" id="btn-start-over">Start over</button></div>
+    </section>
+  </main>
+
+  <footer class="foot muted small">
+    Router module: <code>router.js</code> — zero dependencies, import it anywhere.
+    Keys stay in this browser only. <a href="docs/INTEGRATION.md">Integration guide</a>
+  </footer>
+</div>
+
+<!-- Keys sheet -->
+<div id="keys-sheet" class="sheet hidden" role="dialog" aria-label="API keys">
+  <div class="sheet-card">
+    <h2>Your keys — BYOK</h2>
+    <p class="muted small">Keys are stored only in this browser (localStorage). They are sent only to the provider you chose, never anywhere else. No key is needed to see a route.</p>
+    <div id="key-fields"></div>
+    <div class="nav-row"><button id="btn-clear-keys" class="btn ghost">Clear all keys</button><button id="btn-close-keys" class="btn primary">Done</button></div>
+  </div>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
