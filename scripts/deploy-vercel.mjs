@@ -51,7 +51,11 @@ function stamp(buf, rel) {
 // The upload itself is base64, so keep each upload under the same cap:
 // no single file in this repo is anywhere near 96KB (base64 of 96KB would
 // hit the cap), and the script refuses anything larger.
-const INLINE_LIMIT = 32 * 1024;
+// NOTE (Dec 5): the cap applies to the SUM of the inlined files, not
+// each one — the inlined set grew past 128KB even though every file was
+// under 32KB. The inline limit is therefore 8KB, not 32KB: anything
+// over 8KB goes up by sha.
+const INLINE_LIMIT = 8 * 1024;
 const UPLOAD_LIMIT = 90 * 1024;
 
 const EXCLUDE_DIRS = new Set(["node_modules", ".git", "tests"]);
