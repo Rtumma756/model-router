@@ -218,7 +218,7 @@ untested live flow is unfinished work.
 
 ## Regression gate
 
-- `node tests/regression.mjs` — 176 pure-logic checks (catalogue, routing
+- `node tests/regression.mjs` — 180 pure-logic checks (catalogue, routing
   picks, paid exclusion, fallback chain order, health-down skip, score(),
   price math, receipt contents, `routeModel()` override re-derivation,
   swipe helpers, plus orchestration: templates, preview, simulated runs,
@@ -226,8 +226,9 @@ untested live flow is unfinished work.
   validation, log helpers, preview token estimates, word-boundary
   truncation, `runTask()` one-step runs, override + `routeOverride` +
   `onAttempt`, and the `jobs.js` shared record: normalise, add/read/
-  clear, totals, legacy migration, cap, corrupt-entry migration).
-- `node tests/e2e.spec.mjs` — 95 headless-Chromium checks at 390px (full
+  clear, totals, legacy migration, cap, corrupt-entry migration; plus
+  static CSS checks that the hero ring carries no spin animation).
+- `node tests/e2e.spec.mjs` — 96 headless-Chromium checks at 390px (full
   user flows: 3 steps, route with no key, override reasons, Start over
   reset, compare, history, swipe mouse, no overflow, no page errors;
   boot-chip agreement; voice-picker TTS routing; Workflows mode —
@@ -236,17 +237,18 @@ untested live flow is unfinished work.
   preview token counts, whole-word simulated outputs, "API keys"
   button label; Jobs view — 1 single + 3 workflow jobs, summary
   roll-up, view log, reopen both kinds, clear-history keeps workflow
-  jobs, clear-all empties the record; stale-version banner hidden on a
+  jobs, clear-all empties the record; hero ring is static by computed
+  style; stale-version banner hidden on a
   dev build; a seeded profile with corrupt legacy history boots and
   opens Jobs with the migrated run)
   plus desktop checks.
-- `node tests/smoke-live.mjs` — 28 live production checks (homepage + assets
+- `node tests/smoke-live.mjs` — 30 live production checks (homepage + assets
   200, `/api/health` answers with per-provider statuses, no real model
   calls burned; cache-busting `?v=<sha>` on app.js + styles.css, build
   SHA meta agrees with version.json, stale-version banner markup,
   served app.js aborts a stalled health probe and guards the legacy
-  migration at boot).
-- `node tests/live-probe.mjs` — 63 headless-Chromium UI checks against
+  migration at boot; served styles.css carries no spin animation).
+- `node tests/live-probe.mjs` — 64 headless-Chromium UI checks against
   production (needs `node tests/proxy-relay.mjs` running first for egress):
   3 steps, route with no key, override, compare, history, swipe, health,
   boot-chip agreement, voice-picker TTS routing, Workflows mode
@@ -254,7 +256,8 @@ untested live flow is unfinished work.
   empty custom-chain preview, template-switch result clearing,
   preview token counts, whole-word simulated outputs, "API keys"
   button label; Jobs view — 1 single + 3 workflow jobs, summary,
-  view log, reopen single job; live build SHA agreement + `?v=` asset
+  view log, reopen single job; hero ring static live by computed style;
+  live build SHA agreement + `?v=` asset
   URLs + banner hidden on the current build; seeded corrupt legacy
   history boots and opens Jobs with the migrated run; a stalled health
   probe fails fast into the unreachable path).
