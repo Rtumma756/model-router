@@ -3,9 +3,11 @@
 import R from '../router.js';
 import O from '../orchestrate.js';
 import J from '../jobs.js';
+import U from '../usage.js';
 import { readFileSync } from 'node:fs';
-const { route, routeModel, score, MODELS, PRICING, getModel, estimateCost, estimateLatency, estimateTokens, swipeDirection, isDragEndClick } = R;
+const { route, routeModel, score, MODELS, PRICING, getModel, estimateCost, estimateLatency, estimateTokens, freeLimitText, roleBonus, ROLE_BONUS, swipeDirection, isDragEndClick } = R;
 const { WORKFLOW_TEMPLATES, getTemplate, buildCustomChain, previewWorkflow, runWorkflow, runTask, workflowTotals, exportLogJSON, formatLogText, truncateAtWord } = O;
+const { createUsageStore, getUsageMap, recordUse, resetUsage, remainingFor, usageRows, dayKeyFor } = U;
 const { memoryStorage, normalizeJob, readJobs, writeJobs, addJob, clearJobs, jobTotals, migrateLegacyHistory } = J;
 
 let failures = 0, count = 0;
@@ -384,6 +386,116 @@ check('orchestrate: exportLogJSON parses back to the same run',
   JSON.parse(exportLogJSON(runDoc)).id === runDoc.id);
 check('orchestrate: formatLogText names the workflow, the status and the totals',
   /Translate a document/.test(formatLogText(runDoc)) && /SIMULATED/.test(formatLogText(runDoc)) && /Totals:/.test(formatLogText(runDoc)));
+
+// ---- new models (Dec 5 2026): Gemini 3.8 Flash, Nemotron 3 Ultra, Tinsel Alpha ----
+check('catalogue has 19 models (16 + 3 new)', MODELS.length === 19, String(MODELS.length));
+const gem38 = getModel('gemini-3.8-flash');
+check('gemini 3.8 flash: frontier role, 20/day cap, midnight-Pacific reset',
+  gem38?.role === 'frontier' && gem38?.freeLimits?.rpd === 20 && gem38?.freeLimits?.rpm === 5
+  && gem38?.freeLimits?.tpm === 250000 && gem38?.freeLimits?.reset === 'midnight-pacific'
+  && gem38?.quality?.reason === 5 && gem38?.quality?.code === 5, JSON.stringify(gem38?.freeLimits));
+check('gemini 3.8 flash: price $0.75 in / $3.75 out, Jan 1 2027 rise in the note',
+  gem38?.costInPerM === 0.75 && gem38?.costOutPerM === 3.75 && /Jan 1, 2027/.test(gem38?.note || ''));
+const nemo = getModel('nvidia/nemotron-3-ultra-550b-a55b');
+check('nemotron 3 ultra: workhorse role, 10,000/day cap, 3 concurrent max',
+  nemo?.role === 'workhorse' && nemo?.freeLimits?.rpd === 10000 && nemo?.freeLimits?.rpm === 40
+  && nemo?.freeLimits?.concurrent === 3 && nemo?.quality?.code === 5 && nemo?.quality?.reason === 5
+  && nemo?.costInPerM === 0 && nemo?.costOutPerM === 0, JSON.stringify(nemo?.freeLimits));
+check('nemotron caveats name the evaluation-only trial terms',
+  (nemo?.caveats || []).some((c) => /evaluation-only/i.test(c) && /improve models/i.test(c)));
+const tinsel = getModel('stealth/tinsel-alpha');
+check('tinsel alpha: small-edit role, code-only, no daily cap published',
+  tinsel?.role === 'small-edit' && tinsel?.kinds?.length === 1 && tinsel?.kinds[0] === 'code'
+  && tinsel?.quality?.code === 4 && tinsel?.freeLimits?.rpd == null
+  && /No published daily limit/.test(tinsel?.freeLimits?.note || ''));
+check('tinsel caveats name no benchmarks, no named lab, no Zero Data Retention',
+  (tinsel?.caveats || []).some((c) => /No published benchmarks/i.test(c) && /no Zero Data Retention/i.test(c)));
+check('pricing: gemini 3.8 flash 0.75/3.75', PRICING.text['gemini-3.8-flash'].inPerM === 0.75 && PRICING.text['gemini-3.8-flash'].outPerM === 3.75);
+check('pricing: nemotron and tinsel $0', PRICING.text['nvidia/nemotron-3-ultra-550b-a55b'].inPerM === 0 && PRICING.text['stealth/tinsel-alpha'].inPerM === 0);
+check('freeLimitText gemini names 20/day + midnight Pacific', /20 requests\/day/.test(freeLimitText(gem38)) && /midnight Pacific/.test(freeLimitText(gem38)), freeLimitText(gem38));
+check('freeLimitText nemotron names 10,000/day + 3 concurrent', /10,000 requests\/day/.test(freeLimitText(nemo)) && /max 3 concurrent/.test(freeLimitText(nemo)), freeLimitText(nemo));
+check('freeLimitText tinsel says no published daily limit', /No published daily limit/.test(freeLimitText(tinsel)), freeLimitText(tinsel));
+check('freeLimitText is null for a model with no freeLimits', freeLimitText(getModel('gpt-oss-120b')) === null);
+
+// ---- specialist roles: score() bonuses, plain-task picks unchanged ----
+check('score: architecture reason favours the frontier model over groq',
+  score(gem38, { type: 'reason', prompt: 'Design the architecture.', architecture: true })
+  > score(getModel('gpt-oss-120b'), { type: 'reason', prompt: 'Design the architecture.', architecture: true }));
+check('score: bulk code favours the workhorse over groq',
+  score(nemo, { type: 'code', prompt: 'Refactor this module.', bulk: true })
+  > score(getModel('gpt-oss-120b'), { type: 'code', prompt: 'Refactor this module.', bulk: true }));
+check('score: small-edit code favours tinsel over groq',
+  score(tinsel, { type: 'code', prompt: 'Fix the off-by-one.', smallEdit: true })
+  > score(getModel('gpt-oss-120b'), { type: 'code', prompt: 'Fix the off-by-one.', smallEdit: true }));
+check('score: tinsel without the small-edit flag scores -Infinity',
+  score(tinsel, { type: 'code', prompt: 'Fix the off-by-one.' }) === -Infinity);
+check('score: role bonus is 0 with no task option (plain picks unchanged)',
+  roleBonus(gem38, { type: 'reason', prompt: 'x' }) === 0 && roleBonus(nemo, { type: 'code', prompt: 'x' }) === 0
+  && roleBonus(tinsel, { type: 'code', prompt: 'x' }) === 0 && ROLE_BONUS === 0.20);
+check('route: architecture reason picks gemini 3.8 flash',
+  route({ type: 'reason', prompt: 'Design the system architecture.', architecture: true }, {}).model === 'gemini-3.8-flash');
+check('route: bulk code picks nemotron',
+  route({ type: 'code', prompt: 'Refactor this module.', bulk: true }, {}).model === 'nvidia/nemotron-3-ultra-550b-a55b');
+check('route: small-edit code picks tinsel',
+  route({ type: 'code', prompt: 'Fix the off-by-one.', smallEdit: true }, {}).model === 'stealth/tinsel-alpha');
+const reasonPlain = route({ type: 'reason', prompt: 'Why is the sky blue?' }, {});
+check('route: plain reason never picks tinsel and its chain excludes it',
+  reasonPlain.model !== 'stealth/tinsel-alpha' && !reasonPlain.fallbackChain.includes('stealth/tinsel-alpha'));
+const planning = route({ type: 'reason', prompt: 'Plan the migration.', smallEdit: true }, {});
+check('route: planning (reason, even with smallEdit) never picks tinsel',
+  planning.model === 'gpt-oss-120b' && !planning.fallbackChain.includes('stealth/tinsel-alpha'), planning.model);
+
+// ---- free-tier caps wired into routing ----
+const cap20 = route({ type: 'reason', prompt: 'Design the system architecture.', architecture: true, bulk: true }, { usage: { 'gemini-3.8-flash': 20 } });
+check('route: gemini cap exhausted (20/20) reroutes to nemotron',
+  cap20.model === 'nvidia/nemotron-3-ultra-550b-a55b', cap20.model);
+check('route: exhausted-cap reason names the cap (20/day) and the reset',
+  /Gemini 3\.8 Flash/.test(cap20.reasons.cost) && /20 requests\/day/.test(cap20.reasons.cost) && /midnight Pacific/.test(cap20.reasons.cost), cap20.reasons.cost);
+check('route: exhausted-cap result reports skippedCaps and the chain excludes gemini',
+  cap20.skippedCaps?.some((c) => c.model === 'gemini-3.8-flash' && c.cap === 20 && c.used === 20)
+  && !cap20.fallbackChain.includes('gemini-3.8-flash'));
+check('route: gemini cap at 19/20 still picks gemini',
+  route({ type: 'reason', prompt: 'Design the system architecture.', architecture: true, bulk: true }, { usage: { 'gemini-3.8-flash': 19 } }).model === 'gemini-3.8-flash');
+const nemoCap = route({ type: 'code', prompt: 'Refactor this module.', bulk: true }, { usage: { 'nvidia/nemotron-3-ultra-550b-a55b': 10000 } });
+check('route: nemotron cap exhausted (10,000/10,000) reroutes to groq with the cap named',
+  nemoCap.model === 'gpt-oss-120b' && /Nemotron 3 Ultra/.test(nemoCap.reasons.cost) && /10,000 requests\/day/.test(nemoCap.reasons.cost), nemoCap.reasons.cost);
+check('routeModel: tinsel refused for a reason task', routeModel('stealth/tinsel-alpha', { type: 'reason', prompt: 'Plan it.' }, {}) === null);
+check('routeModel: tinsel accepted for a small-edit code task',
+  routeModel('stealth/tinsel-alpha', { type: 'code', prompt: 'Fix the typo.', smallEdit: true }, {})?.model === 'stealth/tinsel-alpha');
+check('routeModel: gemini refused when its allowance is used up',
+  routeModel('gemini-3.8-flash', { type: 'reason', prompt: 'Design.', architecture: true }, { usage: { 'gemini-3.8-flash': 20 } }) === null);
+
+// ---- usage.js: browser-side per-model per-day counters ----
+const ustore = createUsageStore(null);
+check('usage: fresh store maps capped models to 0 used',
+  JSON.stringify(getUsageMap(ustore)) === JSON.stringify({ 'gemini-3.8-flash': 0, 'nvidia/nemotron-3-ultra-550b-a55b': 0 }));
+check('usage: recordUse increments and remaining drops',
+  recordUse(ustore, 'gemini-3.8-flash') === 1 && recordUse(ustore, 'gemini-3.8-flash') === 2
+  && getUsageMap(ustore)['gemini-3.8-flash'] === 2 && remainingFor(gem38, 2) === 18);
+check('usage: recordUse is a no-op for an uncapped model',
+  recordUse(ustore, 'gpt-oss-120b') === 0 && getUsageMap(ustore)['gpt-oss-120b'] === undefined);
+check('usage: resetUsage clears the counters',
+  (() => { resetUsage(ustore); return getUsageMap(ustore)['gemini-3.8-flash'] === 0; })());
+check('usage: midnight-Pacific day differs from the UTC day at 02:00Z',
+  dayKeyFor('midnight-pacific', new Date('2026-12-05T02:00:00Z')) === '2026-12-04'
+  && dayKeyFor('daily', new Date('2026-12-05T02:00:00Z')) === '2026-12-05');
+check('usage: usageRows lists the 3 capped models with remaining allowance',
+  (() => { const rows = usageRows(ustore); return rows.length === 3 && rows.every((r) => r.label && typeof r.remaining === 'number' || r.remaining === null) && rows.find((r) => r.id === 'gemini-3.8-flash')?.remaining === 20; })(),
+  JSON.stringify(usageRows(ustore).map((r) => [r.id, r.remaining])));
+const corruptStore = createUsageStore({ getItem: () => '{not json', setItem: () => {}, removeItem: () => {} });
+check('usage: corrupt stored JSON starts clean instead of throwing',
+  getUsageMap(corruptStore)['gemini-3.8-flash'] === 0);
+
+// ---- orchestration honours caps + specialist roles per step ----
+const oneSmall = await runTask({ type: 'code', prompt: 'Fix the off-by-one.', smallEdit: true }, { fast: true });
+check('runTask: small-edit code step runs on tinsel', oneSmall.steps[0].model === 'stealth/tinsel-alpha', oneSmall.steps[0].model);
+const oneCapped = await runTask({ type: 'reason', prompt: 'Design the architecture.', architecture: true, bulk: true }, { fast: true, usage: { 'gemini-3.8-flash': 20 } });
+check('runTask: capped gemini reroutes the single step to nemotron', oneCapped.steps[0].model === 'nvidia/nemotron-3-ultra-550b-a55b', oneCapped.steps[0].model);
+const archChain = buildCustomChain([{ type: 'reason', label: 'Design', architecture: true, bulk: true }]);
+const archPreview = previewWorkflow(archChain, { usage: { 'gemini-3.8-flash': 20 } });
+check('orchestrate: preview reroutes an architecture step around the exhausted cap',
+  archPreview.steps[0].model === 'nvidia/nemotron-3-ultra-550b-a55b'
+  && /20 requests\/day/.test(archPreview.steps[0].reasons.cost || ''), archPreview.steps[0].model);
 
 // ---- hero ring is static (Dec 5 phone bug) ----
 // The .anim-ring in the step heroes was an endlessly spinning ring

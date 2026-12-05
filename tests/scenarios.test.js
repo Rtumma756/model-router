@@ -18,8 +18,8 @@ function check(name, ok, extra = '') {
 
 // ---- structure: every group the task asked for is covered ----
 const groups = [...new Set(SCENARIOS.map((s) => s.group))];
-check('battery covers all 9 groups', SCENARIO_GROUPS.every((g) => groups.includes(g)), groups.join(','));
-check('battery has 36 scenarios', SCENARIOS.length === 36, String(SCENARIOS.length));
+check('battery covers all 10 groups', SCENARIO_GROUPS.every((g) => groups.includes(g)), groups.join(','));
+check('battery has 42 scenarios', SCENARIOS.length === 42, String(SCENARIOS.length));
 check('scenario ids are unique', new Set(SCENARIOS.map((s) => s.id)).size === SCENARIOS.length);
 check('every scenario has id/group/name/run', SCENARIOS.every((s) => s.id && s.group && s.name && typeof s.run === 'function'));
 const perGroup = {};
@@ -32,6 +32,7 @@ check('caps cover 3 cases', perGroup.cap === 3, String(perGroup.cap));
 check('paid covers 2 cases', perGroup.paid === 2, String(perGroup.paid));
 check('override covers 3 cases', perGroup.override === 3, String(perGroup.override));
 check('edge covers 3 cases', perGroup.edge === 3, String(perGroup.edge));
+check('limits covers 6 cases', perGroup.limits === 6, String(perGroup.limits));
 check('workflow covers 4 cases', perGroup.workflow === 4, String(perGroup.workflow));
 
 // ---- purity: the battery never writes jobs, keys or history ----

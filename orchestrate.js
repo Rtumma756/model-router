@@ -140,6 +140,12 @@ export function buildCustomChain(steps, opts = {}) {
     if (type === 'voice') step.needs = s.needs === 'tts' ? 'tts' : 'stt';
     if (type === 'translate') step.targetLanguage = s.targetLanguage || opts.targetLanguage || 'Spanish';
     if (s.prefer) step.prefer = s.prefer;
+    // Task-shape flags ride with the step, so a custom chain can ask
+    // for a specialist role: architecture (frontier), bulk (workhorse)
+    // or smallEdit (Tinsel, small edits only).
+    if (s.architecture) step.architecture = true;
+    if (s.bulk) step.bulk = true;
+    if (s.smallEdit) step.smallEdit = true;
     return step;
   });
   return {
@@ -163,12 +169,15 @@ function stepTask(step, input, prevOutput, opts) {
   const task = { type: step.type, prompt };
   if (step.type === 'translate') task.targetLanguage = step.targetLanguage || opts.targetLanguage;
   if (step.type === 'voice') task.needs = step.needs || 'stt';
+  if (step.architecture) task.architecture = true;
+  if (step.bulk) task.bulk = true;
+  if (step.smallEdit) task.smallEdit = true;
   return task;
 }
 
 function routeOne(step, input, prevOutput, opts) {
   const task = stepTask(step, input, prevOutput, opts);
-  const r = route(task, { allowPaid: opts.allowPaid, health: opts.health, prefer: step.prefer || opts.prefer || 'best' });
+  const r = route(task, { allowPaid: opts.allowPaid, health: opts.health, prefer: step.prefer || opts.prefer || 'best', usage: opts.usage });
   return {
     id: step.id, label: step.label, type: step.type, mode: 'sequence',
     model: r.model, provider: r.provider, reasons: r.reasons,
@@ -280,6 +289,9 @@ function evalBranch(step, { input, prevOutput }) {
  * opts: { input, health, allowPaid, prefer, targetLanguage,
  *   simulate (default true), executor, onStep, onAttempt, fast,
  *   routeOverride, simulateFailures: { stepId: attemptsToFail } (tests only) }
+ *   usage — { modelId: requests used today } from usage.js
+ *   (getUsageMap): a model whose free-tier allowance is used up is
+ *   skipped per step, with the cap named in the step's reasons.
  * executor({ step, model, task, attempt }) -> { kind, text?, dataUrl?, url? }
  *   or throws. Default executor simulates. A real executor is the
  *   caller's BYOK path (demo app: callModel / callVoice with stored keys).
@@ -416,6 +428,11 @@ export async function runTask(task, opts = {}) {
   if (type === 'translate') step.targetLanguage = task.targetLanguage || opts.targetLanguage || 'Spanish';
   if (type === 'voice') step.needs = task.needs || 'stt';
   if (opts.prefer) step.prefer = opts.prefer;
+  // Task-shape flags ride on the step, so runTask honours the same
+  // specialist roles route() does (architecture / bulk / smallEdit).
+  if (task.architecture) step.architecture = true;
+  if (task.bulk) step.bulk = true;
+  if (task.smallEdit) step.smallEdit = true;
   const def = {
     id: 'single',
     name: opts.name || `Single ${type} call`,
@@ -425,7 +442,7 @@ export async function runTask(task, opts = {}) {
     inputDefault: task.prompt || '',
     steps: [step],
   };
-  const routeOpts = { allowPaid: opts.allowPaid, health: opts.health, prefer: opts.prefer || 'best' };
+  const routeOpts = { allowPaid: opts.allowPaid, health: opts.health, prefer: opts.prefer || 'best', usage: opts.usage };
   // Honour a user override exactly as the app's Step 2 does: the forced
   // model leads the chain and all four reasons re-derive from it. A
   // forced model that can no longer run (down, wrong kind, paid without
@@ -439,6 +456,7 @@ export async function runTask(task, opts = {}) {
   const log = await runWorkflow(def, {
     input: task.prompt || '',
     health: opts.health, allowPaid: opts.allowPaid, prefer: opts.prefer,
+    usage: opts.usage,
     targetLanguage: step.targetLanguage, simulate: opts.simulate !== false,
     executor: opts.executor, onStep: opts.onStep, onAttempt: opts.onAttempt,
     fast: opts.fast, simulateFailures: opts.simulateFailures, routeOverride,
@@ -456,7 +474,7 @@ async function runSequenceStep(step, { input, prevOutput, opts, simulate, execut
   const task = stepTask(step, input, prevOutput, opts);
   // A one-step workflow may carry the route the user already saw (an
   // override pick); everything else routes fresh, per step.
-  const r = routeOverride || route(task, { allowPaid: opts.allowPaid, health: opts.health, prefer: step.prefer || opts.prefer || 'best' });
+  const r = routeOverride || route(task, { allowPaid: opts.allowPaid, health: opts.health, prefer: step.prefer || opts.prefer || 'best', usage: opts.usage });
   const rec = {
     id: step.id, label: step.label, type: step.type, mode: 'sequence',
     status: 'failed', simulated: simulate, route: r, model: null, provider: null,

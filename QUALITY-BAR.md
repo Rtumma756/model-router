@@ -40,6 +40,15 @@ untested live flow is unfinished work.
 - **Text:** Gemini 2.5 Flash-Lite $0.10 in / $0.40 out per 1M tokens;
   Groq gpt-oss-120b $0.15 / $0.60 per 1M; OpenRouter free models $0;
   Mistral free tier $0.
+- **New models (Dec 5, 2026 — verified Dec 5):** Gemini 3.8 Flash
+  $0.75 / $3.75 per 1M thru Dec 31, 2026, $1.50 / $7.50 from Jan 1,
+  2027 — frontier pick for architecture/deep reasoning, free tier
+  20 requests/day, resets midnight Pacific; Nemotron 3 Ultra $0 on
+  the NVIDIA free trial — volume workhorse, 10,000 requests/day,
+  40/min, max 3 concurrent, evaluation-only trial terms; Tinsel
+  Alpha $0 in/out in the stealth preview — SMALL model, small edits
+  only, never reasoning/architecture/planning, no published
+  benchmarks, no named lab, no Zero Data Retention.
 - **Image:** FLUX.1 schnell $0.003/image (bulk/free default); Gemini 2.5
   Flash Image / Nano Banana $0.039/image for quality — retires Mar 15,
   2027, successor Nano Banana 2 Lite $0.034/image.
@@ -50,7 +59,10 @@ untested live flow is unfinished work.
   GPT Image 1, ElevenLabs v3.
 - **Routing defaults:** translate → Groq gpt-oss-120b (proven in JusTalk);
   code → strongest free coder (gpt-oss-120b); image → FLUX cheapest /
-  Nano Banana best; voice STT → Groq Whisper; voice TTS → Google TTS.
+  Nano Banana best; voice STT → Groq Whisper; voice TTS → Google TTS;
+  architecture / deep reasoning → Gemini 3.8 Flash (frontier role);
+  bulk code/reasoning → Nemotron 3 Ultra (workhorse role); small-edit
+  code → Tinsel Alpha (small-edit role, small edits only).
 
 ## Proven-good list (regression gate)
 
@@ -247,10 +259,42 @@ untested live flow is unfinished work.
     health maps, the simulateFailures test plan and a throwing executor
     for the STT case (same plain-words error as the app's workflow
     executor). Purity is pinned by repo checks on the module source.
+48. New models (Dec 5, 2026): Gemini 3.8 Flash (frontier role,
+    20/day cap, midnight-Pacific reset, Jan 1 2027 price rise in the
+    note), Nemotron 3 Ultra (workhorse role, 10,000/day, 40/min, max
+    3 concurrent, evaluation-only trial caveat), Tinsel Alpha
+    (small-edit role, code-only, no published daily limit, no-ZDR /
+    no-benchmark caveats). Specialist roles are task options —
+    `architecture` / `bulk` / `smallEdit` — earning a +0.20 score
+    bonus, so plain-task picks are unchanged (verified: translate,
+    code, chat, summarise, reason still route as before). Tinsel is
+    gated: `score()` returns −Infinity without `smallEdit`, and
+    `route()` / `routeModel()` refuse it otherwise — it is never the
+    pick or in the chain for Reason/architecture/planning, and the
+    quality reason says why. A frontier architecture pick gets an
+    honest cost reason (it costs more than the cheapest free model —
+    quality outranks price here), never the "cheapest that meets the
+    bar" sentence.
+49. Free-tier limits wired into routing (Dec 5, 2026): `route(task,
+    { usage })` skips a model whose daily allowance is used up, names
+    the cap in the cost reason (model + "20 requests/day" + "already
+    used" + reset), reports it in `skippedCaps`, and excludes it from
+    the fallback chain — the next-best free model takes over (Gemini
+    20/20 → Nemotron for bulk architecture work; Nemotron
+    10,000/10,000 → Groq). At 19/20 Gemini still routes. `routeModel()`
+    refuses a forced model whose allowance is used up. `usage.js`
+    (zero deps, storage injected) keeps one counter per model per
+    provider-day — midnight Pacific for Gemini, UTC day otherwise —
+    records one use per completed run (simulated runs count), and
+    resets only the local demo counters. The demo shows remaining
+    allowance per model with limits + caveats, a "+1 use" control to
+    drive a cap to its edge, and a Reset demo usage button; runs
+    record usage, reopening a job does not. The Scenarios battery
+    covers the limits in 6 scenarios (L01–L06) for 42 total.
 
 ## Regression gate
 
-- `node tests/regression.mjs` — 180 pure-logic checks (catalogue, routing
+- `node tests/regression.mjs` — 221 pure-logic checks (catalogue, routing
   picks, paid exclusion, fallback chain order, health-down skip, score(),
   price math, receipt contents, `routeModel()` override re-derivation,
   swipe helpers, plus orchestration: templates, preview, simulated runs,
@@ -259,11 +303,16 @@ untested live flow is unfinished work.
   truncation, `runTask()` one-step runs, override + `routeOverride` +
   `onAttempt`, and the `jobs.js` shared record: normalise, add/read/
   clear, totals, legacy migration, cap, corrupt-entry migration; plus
-  static CSS checks that the hero ring carries no spin animation).
-- `node tests/scenarios.test.js` — 95 checks: the 36-scenario battery
+  static CSS checks that the hero ring carries no spin animation;
+  plus the Dec 5 models: catalogue entries, role bonuses, cap skips
+  with cap-naming reasons, `routeModel()` cap/small-edit refusals,
+  and the `usage.js` counters: per-day buckets, midnight-Pacific vs
+  UTC day, record/reset/remaining, corrupt-storage hardening, and
+  orchestration honouring caps + roles per step).
+- `node tests/scenarios.test.js` — 108 checks: the 42-scenario battery
   all passing (structure, group coverage, purity guards, helper
   behaviour, every scenario's pass/fail with its evidence).
-- `node tests/e2e.spec.mjs` — 107 headless-Chromium checks at 390px (full
+- `node tests/e2e.spec.mjs` — 124 headless-Chromium checks at 390px (full
   user flows: 3 steps, route with no key, override reasons, Start over
   reset, compare, history, swipe mouse, no overflow, no page errors;
   boot-chip agreement; voice-picker TTS routing; Workflows mode —
@@ -276,8 +325,13 @@ untested live flow is unfinished work.
   style; stale-version banner hidden on a
   dev build; a seeded profile with corrupt legacy history boots and
   opens Jobs with the migrated run; Scenarios mode — 4 mode chips, run
-  all 36 green in-page, down-provider / fallback / paid rows visible,
-  running scenarios writes no jobs)
+  all 42 green in-page, down-provider / fallback / paid / limits rows
+  visible, running scenarios writes no jobs; free-tier limits — usage
+  table lists the three new models with limits + caveats, architecture
+  routes to Gemini 3.8 Flash, +1 use × 20 reroutes the exhausted cap
+  to Nemotron with the cap named, reset restores Gemini, small-edit
+  code routes to Tinsel, planning never picks Tinsel, bulk code routes
+  to Nemotron, compare lists the three new models)
   plus desktop checks.
 - `node tests/smoke-live.mjs` — 34 live production checks (homepage + assets
   200, `/api/health` answers with per-provider statuses, no real model

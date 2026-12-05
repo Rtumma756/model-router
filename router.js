@@ -8,6 +8,13 @@
      2. Cost    — free tier first; paid models are opt-in only.
      3. Quality — per task type; best for translation != best for code.
      4. Type    — chat, code, translate, summarise, reason, image, voice.
+   Plus, since Dec 5 2026, a fifth input that rides on cost: free-tier
+   allowance. A model whose daily free allowance is used up
+   (opts.usage, from usage.js) is skipped and the skip is named in the
+   cost reason, with the cap itself — the next-best free model takes
+   over. Task options architecture / bulk / smallEdit ask for a
+   specialist role (frontier / workhorse / small-edit); Tinsel Alpha
+   is eligible only for small-edit work, never reasoning or planning.
 
    Prices verified Dec 4, 2026 (shown in the demo UI as the routing basis).
    Usage:
@@ -105,6 +112,46 @@ export const MODELS = [
     costPerMChars: 22, latencyMs: 1200, freeTier: true, paid: false, voiceKind: 'tts',
     note: 'Expressive TTS, but $22 per 1M chars — over 5x the Google TTS price. Picked only when asked for.',
   },
+  // ---- Free tier: new models, Dec 5 2026 (verified by web search) ----
+  // Gemini 3.8 Flash — top-tier reasoning/coding/architecture. Its
+  // 20/day free cap is a first-class routing input (see freeLimits):
+  // the router skips it once the allowance is used up and says so.
+  {
+    id: 'gemini-3.8-flash', provider: 'gemini', label: 'Gemini 3.8 Flash',
+    kinds: ['chat', 'code', 'translate', 'summarise', 'reason'],
+    quality: { chat: 4, code: 5, translate: 3, summarise: 4, reason: 5, image: 0, voice: 0 },
+    costInPerM: 0.75, costOutPerM: 3.75, latencyMs: 450, freeTier: true, paid: false,
+    role: 'frontier',
+    freeLimits: { rpd: 20, rpm: 5, tpm: 250000, reset: 'midnight-pacific' },
+    note: 'Top-tier reasoning, coding and architecture (DeepSWE v1.1 73.7%, Terminal-bench 2.1 89.4%, 1M context, 64k output). $0.75 in / $3.75 out per 1M tokens through Dec 31, 2026 — $1.50 / $7.50 from Jan 1, 2027. Translate is not its strength; Groq stays the translate default.',
+    caveats: ['Free tier: 20 requests/day per project, resets midnight Pacific — the router skips it once used up and names the cap.', 'Price rises Jan 1, 2027 ($1.50 / $7.50 per 1M tokens).'],
+  },
+  // Nemotron 3 Ultra — the volume workhorse. Frontier reasoning,
+  // agentic workflows and tool use, with a 10,000/day free trial:
+  // the pick when Gemini's 20/day cap is hit or the task needs many calls.
+  {
+    id: 'nvidia/nemotron-3-ultra-550b-a55b', provider: 'nvidia', label: 'Nemotron 3 Ultra',
+    kinds: ['chat', 'code', 'reason'],
+    quality: { chat: 4, code: 5, translate: 0, summarise: 0, reason: 5, image: 0, voice: 0 },
+    costInPerM: 0, costOutPerM: 0, latencyMs: 800, freeTier: true, paid: false,
+    role: 'workhorse',
+    freeLimits: { rpd: 10000, rpm: 40, concurrent: 3, reset: 'daily' },
+    note: 'Frontier reasoning, agentic workflows and tool use, 1M context. $0 on the NVIDIA free trial (also on OpenRouter as nvidia/nemotron-3-ultra-550b-a55b:free — 50/day, 20/min; 1,000/day after $10 lifetime credits). The volume workhorse for bulk code/reasoning.',
+    caveats: ['Free trial terms are evaluation-only — NVIDIA may use prompts to improve models.', 'Max 3 concurrent requests on the trial.'],
+  },
+  // Tinsel Alpha — SMALL model for repetitive edits, tool calls and
+  // extraction. It is eligible ONLY for small-edit work (role gate in
+  // score()/route()): never architecture, reasoning or planning.
+  {
+    id: 'stealth/tinsel-alpha', provider: 'openrouter', label: 'Tinsel Alpha',
+    kinds: ['code'],
+    quality: { chat: 0, code: 4, translate: 0, summarise: 0, reason: 0, image: 0, voice: 0 },
+    costInPerM: 0, costOutPerM: 0, latencyMs: 300, freeTier: true, paid: false,
+    role: 'small-edit',
+    freeLimits: { note: 'No published daily limit — stealth preview' },
+    note: 'SMALL model for repetitive edits, tool calls and extraction (1M context, tool calling + structured outputs). $0 in/out during the stealth preview — no announced end date, no post-stealth pricing. Also via the Vercel AI Gateway. Small-edit steps only, never architecture or planning.',
+    caveats: ['Never picked for reasoning, architecture or planning — small edits only.', 'No published benchmarks, no named lab, no Zero Data Retention.'],
+  },
   // ---- Paid: opt-in only, never the default, never silent ----
   {
     id: 'gpt-5', provider: 'openai', label: 'GPT-5',
@@ -150,6 +197,9 @@ export const PRICING = {
     'llama-3.3-70b-instruct:free': { inPerM: 0, outPerM: 0 },
     'mistral-small-latest': { inPerM: 0, outPerM: 0 },
     'qwen3-coder:free': { inPerM: 0, outPerM: 0 },
+    'gemini-3.8-flash': { inPerM: 0.75, outPerM: 3.75 },
+    'nvidia/nemotron-3-ultra-550b-a55b': { inPerM: 0, outPerM: 0 },
+    'stealth/tinsel-alpha': { inPerM: 0, outPerM: 0 },
     'gpt-5': { inPerM: 1.25, outPerM: 10 },
     'claude-sonnet-4-5': { inPerM: 3, outPerM: 15 },
     'gemini-2.5-pro': { inPerM: 1.25, outPerM: 10 },
@@ -170,10 +220,69 @@ export const PRICING = {
   note: 'Free tier first. Paid models are opt-in only and never the default.',
 };
 
-export const PROVIDERS = ['gemini', 'groq', 'openrouter', 'mistral', 'fal', 'google-tts', 'openai', 'anthropic', 'elevenlabs'];
+export const PROVIDERS = ['gemini', 'groq', 'openrouter', 'mistral', 'fal', 'google-tts', 'openai', 'anthropic', 'elevenlabs', 'nvidia'];
 
 export function getModel(id) {
   return MODELS.find((m) => m.id === id) || null;
+}
+
+/**
+ * Free-tier limits, in plain words. A model carries freeLimits when
+ * its free tier has a published cap (rpd/rpm/tpm) or a caveat worth
+ * showing (Tinsel: no published limit, stealth preview). The rpd cap
+ * is the one routing enforces (see route() + usage.js); rpm/tpm are
+ * shown in the UI as the limit the provider publishes.
+ * reset: 'midnight-pacific' (Gemini — per-project day ends at midnight
+ * Pacific) or 'daily' (UTC day). usage.js turns the reset rule into
+ * the "today" bucket; route() only sees the used counts.
+ */
+export function freeLimitResetLabel(reset) {
+  return reset === 'midnight-pacific' ? 'midnight Pacific' : 'midnight UTC';
+}
+
+export function freeLimitText(model) {
+  const fl = model?.freeLimits;
+  if (!fl) return null;
+  const parts = [];
+  if (fl.rpd != null) parts.push(`${fl.rpd.toLocaleString()} requests/day`);
+  if (fl.rpm != null) parts.push(`${fl.rpm}/min`);
+  if (fl.tpm != null) parts.push(`${Math.round(fl.tpm / 1000).toLocaleString()}K tokens/min`);
+  if (fl.concurrent != null) parts.push(`max ${fl.concurrent} concurrent`);
+  if (fl.note) parts.push(fl.note);
+  if (fl.reset) parts.push(`resets ${freeLimitResetLabel(fl.reset)}`);
+  return parts.join(' · ') || null;
+}
+
+/**
+ * role — what a model is FOR, beyond its per-task quality scores.
+ *   frontier   — top-tier reasoning/coding/architecture (Gemini 3.8 Flash)
+ *   workhorse  — high-volume bulk work (Nemotron 3 Ultra, 10,000/day)
+ *   small-edit — small fast model for repetitive edits (Tinsel Alpha)
+ *   undefined  — generalist, no role bonus, no gate.
+ * A task asks for a role with a task option — architecture, bulk or
+ * smallEdit — and the matching role earns ROLE_BONUS in score(), so
+ * the right specialist wins without changing any plain-task pick:
+ * with no task option every model scores exactly as before.
+ * The small-edit role is also a GATE: Tinsel is eligible only when
+ * task.smallEdit is set, so it can never be the pick for reasoning,
+ * architecture or planning work.
+ */
+export const ROLE_BONUS = 0.20;
+
+export function roleBonus(model, task) {
+  if (!task || !model?.role) return 0;
+  if (task.architecture && model.role === 'frontier') return ROLE_BONUS;
+  if (task.bulk && model.role === 'workhorse') return ROLE_BONUS;
+  if (task.smallEdit && model.role === 'small-edit') return ROLE_BONUS;
+  return 0;
+}
+
+export function roleWhy(model, task) {
+  if (!task || !model?.role) return '';
+  if (task.architecture && model.role === 'frontier') return ' Top-tier frontier pick for architecture / deep-reasoning work.';
+  if (task.bulk && model.role === 'workhorse') return ' Volume workhorse for bulk work — 10,000 free requests/day.';
+  if (task.smallEdit && model.role === 'small-edit') return ' Small fast model for this small edit — not a frontier model.';
+  return '';
 }
 
 export function estimateTokens(text) {
@@ -229,15 +338,21 @@ export function score(model, task, health = {}, prefer = 'best') {
   const h = health?.[model.provider];
   if (h === 'down') return -Infinity; // uptime dimension: never route to a down provider
   if (model.paid) return -Infinity; // paid is filtered by route(); score() alone never picks paid
+  if (model.role === 'small-edit' && !task?.smallEdit) return -Infinity; // small-edit model: small edits only, never reasoning/architecture/planning
   const cost = estimateCost(model, task).amount;
   const latency = estimateLatency(model, task).ms;
   // Normalised components, all 0..1-ish.
   const qualityScore = q / 5;
   const costScore = 1 / (1 + cost * 1000); // $0 -> 1, $0.01 -> ~0.09
   const speedScore = 1 / (1 + latency / 1000);
-  if (prefer === 'cheapest') return 0.15 * qualityScore + 0.70 * costScore + 0.15 * speedScore;
-  if (prefer === 'fastest') return 0.20 * qualityScore + 0.10 * costScore + 0.70 * speedScore;
-  return 0.60 * qualityScore + 0.25 * costScore + 0.15 * speedScore;
+  let base;
+  if (prefer === 'cheapest') base = 0.15 * qualityScore + 0.70 * costScore + 0.15 * speedScore;
+  else if (prefer === 'fastest') base = 0.20 * qualityScore + 0.10 * costScore + 0.70 * speedScore;
+  else base = 0.60 * qualityScore + 0.25 * costScore + 0.15 * speedScore;
+  // Role bonus: the task asked for a specialist (architecture / bulk /
+  // smallEdit) and this model is that specialist. With no task option
+  // the bonus is 0 for every model, so plain-task picks are unchanged.
+  return base + roleBonus(model, task);
 }
 
 function qualityTier(q) {
@@ -256,7 +371,7 @@ function qualityTier(q) {
  * must never claim the user's chosen model is "the cheapest that meets
  * the quality bar" — that claim belongs to the router's pick only.
  */
-function buildReasons(pick, task, health, skippedDown, overridden = false) {
+function buildReasons(pick, task, health, skippedDown, overridden = false, skippedCaps = []) {
   const type = task.type;
   const q = pick.quality[type];
   const cost = estimateCost(pick, task);
@@ -279,7 +394,7 @@ function buildReasons(pick, task, health, skippedDown, overridden = false) {
       : overridden
         ? `${pick.label} costs about $${cost.amount.toFixed(5)} for this call (${cost.note}).`
         : `${pick.label} costs about $${cost.amount.toFixed(5)} for this call (${cost.note}). Free options were checked first; this is the cheapest that still meets the quality bar.`,
-    quality: `${pick.label} scores ${q}/5 for ${type} — ${qualityTier(q)} for this kind of work. What is best for ${type} is not best for every task, so quality is judged per task type.`,
+    quality: `${pick.label} scores ${q}/5 for ${type} — ${qualityTier(q)} for this kind of work. What is best for ${type} is not best for every task, so quality is judged per task type.${roleWhy(pick, task)}`,
     type: `This is a ${type} task${type === 'translate' && task.targetLanguage ? ` into ${task.targetLanguage}` : ''}${voiceNeed ? ` (${voiceNeed === 'stt' ? 'speech to text' : 'text to speech'})` : ''}. ${pick.label} is built for ${type}${voiceNeed ? ` (${voiceNeed})` : ''}.`,
   };
   if (skippedDown.length) {
@@ -287,6 +402,19 @@ function buildReasons(pick, task, health, skippedDown, overridden = false) {
   }
   if (pick.paid) {
     reasons.cost = `PAID model, chosen only because you opted in (allowPaid). ${pick.label} costs about $${cost.amount.toFixed(5)} for this call.`;
+  }
+  // A frontier pick for an architecture task is NOT the cheapest free
+  // model — the plain "cheapest that still meets the quality bar"
+  // sentence would be false. Say so plainly: quality outranked price
+  // because the task asked for top-tier reasoning.
+  if (!pick.paid && !overridden && task.architecture && pick.role === 'frontier' && cost.amount > 0) {
+    reasons.cost = `${pick.label} costs about $${cost.amount.toFixed(5)} for this call (${cost.note}). It costs more than the cheapest free model — but this is an architecture task, so top-tier reasoning outranks price here.`;
+  }
+  // Free-tier caps are a routing input, not a label: a model skipped
+  // for an exhausted allowance is named here, with the cap itself, so
+  // the user sees WHY the next-best free model took over.
+  if (skippedCaps.length) {
+    reasons.cost += ` Skipped ${skippedCaps.map((c) => `${c.label} — its free tier allows ${c.cap.toLocaleString()} requests/day and ${c.used.toLocaleString()} are already used (resets ${freeLimitResetLabel(c.reset)})`).join('; ')}.`;
   }
   return reasons;
 }
@@ -306,10 +434,23 @@ function buildReceipt(pick, task, reasons, chain, cost, latency, prefix = '') {
 
 /**
  * route(task, opts) — the one routing API.
- * task: { type, prompt, targetLanguage?, needs? }  (needs: 'stt'|'tts' for voice)
- * opts: { allowPaid?, health?, prefer? }
+ * task: { type, prompt, targetLanguage?, needs?, architecture?, bulk?, smallEdit? }
+ *   architecture — deep-reasoning / architecture work: the frontier
+ *     model (Gemini 3.8 Flash) earns the role bonus.
+ *   bulk — many calls: the high-volume workhorse (Nemotron 3 Ultra)
+ *     earns the role bonus.
+ *   smallEdit — a small, repetitive edit: the small-edit model
+ *     (Tinsel Alpha) is eligible and earns the role bonus; without
+ *     this flag it is never picked.
+ * opts: { allowPaid?, health?, prefer?, usage? }
+ *   usage — { modelId: requests used today } from usage.js
+ *     (getUsageMap). A free model whose freeLimits.rpd allowance is
+ *     used up is skipped, the skip is named in the cost reason
+ *     ("its free tier allows 20 requests/day and 20 are already
+ *     used"), and the result carries skippedCaps — routing falls back
+ *     to the next-best free model, never silently past the cap.
  * Returns { model, provider, fallbackChain, reasons, costEstimate,
- *   latencyEstimate, qualityTier, receipt }.
+ *   latencyEstimate, qualityTier, receipt, skippedCaps }.
  */
 export function route(task = {}, opts = {}) {
   const type = TASK_TYPES.includes(task.type) ? task.type : 'chat';
@@ -317,16 +458,26 @@ export function route(task = {}, opts = {}) {
   const health = opts.health || {};
   const prefer = ['cheapest', 'fastest', 'best'].includes(opts.prefer) ? opts.prefer : 'best';
   const allowPaid = opts.allowPaid === true;
+  const usage = opts.usage || {};
 
   // Voice splits by need: STT vs TTS are different models.
   const voiceNeed = type === 'voice' ? (task.needs === 'tts' ? 'tts' : 'stt') : null;
 
+  const skippedCaps = [];
   const eligible = MODELS.filter((m) => {
     if (!m.kinds.includes(type)) return false;
     if (voiceNeed && m.voiceKind && m.voiceKind !== voiceNeed) return false;
     if (voiceNeed && !m.voiceKind) return false; // voice tasks need a voice-kind model
     if (m.paid && !allowPaid) return false; // paid is opt-in only
     if (health[m.provider] === 'down') return false; // uptime dimension
+    if (m.role === 'small-edit' && !normTask.smallEdit) return false; // small-edit model: small edits only
+    // Free-tier dimension: an exhausted daily allowance is a hard skip,
+    // named in the reasons — the next-best free model takes over.
+    const rpd = m.freeLimits?.rpd;
+    if (rpd != null && (usage[m.id] || 0) >= rpd) {
+      skippedCaps.push({ model: m.id, label: m.label, cap: rpd, used: usage[m.id] || 0, reset: m.freeLimits.reset || 'daily' });
+      return false;
+    }
     return (m.quality?.[type] ?? 0) > 0;
   });
 
@@ -358,14 +509,18 @@ export function route(task = {}, opts = {}) {
   }
 
   if (ranked.length === 0) {
-    const why = health && Object.values(health).includes('down')
-      ? 'every provider that can do this is marked down right now'
-      : 'no model in the catalogue can do this kind of work';
+    const why = skippedCaps.length
+      ? `every model that can do this has used up its free-tier allowance (${skippedCaps.map((c) => `${c.label}: ${c.used.toLocaleString()}/${c.cap.toLocaleString()} requests today`).join('; ')})`
+      : health && Object.values(health).includes('down')
+        ? 'every provider that can do this is marked down right now'
+        : 'no model in the catalogue can do this kind of work';
     return {
       model: null, provider: null, fallbackChain: [],
       reasons: {
         uptime: 'No provider is up for this task.',
-        cost: 'No cost to estimate — nothing to route to.',
+        cost: skippedCaps.length
+          ? `Nothing to route to — ${skippedCaps.map((c) => `${c.label} used up its free tier (${c.used.toLocaleString()}/${c.cap.toLocaleString()} requests today, resets ${freeLimitResetLabel(c.reset)})`).join('; ')}.`
+          : 'No cost to estimate — nothing to route to.',
         quality: 'No model in the catalogue covers this task type.',
         type: `Task type "${type}" has no eligible model.`,
       },
@@ -373,6 +528,7 @@ export function route(task = {}, opts = {}) {
       latencyEstimate: { ms: 0, note: '—' },
       qualityTier: 'none',
       receipt: `No route available: ${why}. Add a provider or check health, then try again.`,
+      skippedCaps,
     };
   }
 
@@ -384,7 +540,7 @@ export function route(task = {}, opts = {}) {
   const skippedDown = MODELS.filter((m) => m.kinds.includes(type)
     && health[m.provider] === 'down').map((m) => m.label);
 
-  const reasons = buildReasons(pick, normTask, health, skippedDown);
+  const reasons = buildReasons(pick, normTask, health, skippedDown, false, skippedCaps);
   const receipt = buildReceipt(pick, normTask, reasons, chain, cost, latency);
 
   return {
@@ -396,6 +552,7 @@ export function route(task = {}, opts = {}) {
     latencyEstimate: latency,
     qualityTier: qualityTier(q),
     receipt,
+    skippedCaps,
   };
 }
 
@@ -419,12 +576,19 @@ export function routeModel(modelId, task = {}, opts = {}) {
   const voiceNeed = type === 'voice' ? (task.needs === 'tts' ? 'tts' : 'stt') : null;
   // Same eligibility gates as route(): a forced model that cannot do the
   // work, is down, or is paid without opt-in is refused, not routed.
+  // A small-edit model forced onto a non-small-edit task is refused
+  // too, and a forced model whose free-tier allowance is used up is
+  // refused — the caller clears the override and falls back to route(),
+  // which names the exhausted cap in its reasons.
   if (!model.kinds.includes(type)) return null;
   if (voiceNeed && model.voiceKind !== voiceNeed) return null;
   if (voiceNeed && !model.voiceKind) return null;
   if (model.paid && !allowPaid) return null;
   if (health[model.provider] === 'down') return null;
   if ((model.quality?.[type] ?? 0) === 0) return null;
+  if (model.role === 'small-edit' && !normTask.smallEdit) return null;
+  const rpd = model.freeLimits?.rpd;
+  if (rpd != null && ((opts.usage || {})[model.id] || 0) >= rpd) return null;
 
   const base = route(normTask, opts);
   if (!base.model) return null; // nothing routes at all for this task
@@ -433,7 +597,7 @@ export function routeModel(modelId, task = {}, opts = {}) {
   const latency = estimateLatency(model, normTask);
   const skippedDown = MODELS.filter((m) => m.kinds.includes(type)
     && health[m.provider] === 'down').map((m) => m.label);
-  const reasons = buildReasons(model, normTask, health, skippedDown, true);
+  const reasons = buildReasons(model, normTask, health, skippedDown, true, base.skippedCaps || []);
   const receipt = buildReceipt(model, normTask, reasons, chain, cost, latency,
     `Overridden by you: ${model.label} (${model.provider}) instead of the router's pick.`);
   return {
@@ -446,6 +610,7 @@ export function routeModel(modelId, task = {}, opts = {}) {
     qualityTier: qualityTier(model.quality[type]),
     receipt,
     overridden: true,
+    skippedCaps: base.skippedCaps || [],
   };
 }
 
@@ -460,4 +625,4 @@ export function isDragEndClick(x0, y0, x1, y1) {
   return Math.hypot(x1 - x0, y1 - y0) > 30;
 }
 
-export default { MODELS, PRICING, PROVIDERS, TASK_TYPES, route, routeModel, score, getModel, estimateCost, estimateLatency, estimateTokens, swipeDirection, isDragEndClick };
+export default { MODELS, PRICING, PROVIDERS, TASK_TYPES, route, routeModel, score, getModel, estimateCost, estimateLatency, estimateTokens, freeLimitText, freeLimitResetLabel, roleBonus, roleWhy, ROLE_BONUS, swipeDirection, isDragEndClick };

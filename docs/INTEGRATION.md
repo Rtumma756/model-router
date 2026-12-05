@@ -105,7 +105,19 @@ route(task, {
   allowPaid: false,                 // default. true = paid models may route (opt-in only)
   prefer: 'best',                   // 'best' | 'cheapest' | 'fastest'
   health: { groq: 'up', gemini: 'down' }, // providers marked 'down' are skipped
+  usage: { 'gemini-3.8-flash': 12 }, // requests used today, from usage.js (getUsageMap)
 });
+```
+
+Task options for specialist roles (Dec 5, 2026) — a task can ask for
+the model that fits its shape, and the matching role earns a score
+bonus (+0.20) so the right specialist wins without changing any
+plain-task pick:
+
+```js
+route({ type: 'reason', prompt, architecture: true }, {}); // -> gemini-3.8-flash (frontier)
+route({ type: 'code', prompt, bulk: true }, {});           // -> nemotron 3 ultra (workhorse, 10,000/day)
+route({ type: 'code', prompt, smallEdit: true }, {});      // -> tinsel alpha (small-edit only)
 ```
 
 Health comes from `GET /api/health` (serverless, no keys): any HTTP
@@ -121,6 +133,81 @@ score(model, task, health, prefer); // higher is better; -Infinity = unusable
 estimateCost(model, task);          // { amount, currency, unit, note }
 estimateLatency(model, task);       // { ms, note }
 ```
+
+## New models (Dec 5, 2026) — free-tier limits wired into routing
+
+Three models joined the catalogue, each carrying its free-tier limits
+(`freeLimits` on the entry) and its caveats (`caveats` — shown in the
+demo UI next to the limit). Prices verified Dec 5, 2026.
+
+| Model | Free tier | Role | Caveats |
+|---|---|---|---|
+| Gemini 3.8 Flash (`gemini-3.8-flash`) | 20 requests/day, 5/min, 250K tokens/min, resets midnight Pacific | frontier — architecture / deep reasoning | Price $0.75 in / $3.75 out per 1M thru Dec 31, 2026, then $1.50 / $7.50 from Jan 1, 2027 |
+| Nemotron 3 Ultra (`nvidia/nemotron-3-ultra-550b-a55b`) | 10,000 requests/day, 40/min, max 3 concurrent | workhorse — bulk code/reasoning | Free trial terms are evaluation-only — NVIDIA may use prompts to improve models. Also on OpenRouter as `nvidia/nemotron-3-ultra-550b-a55b:free` (50/day, 20/min; 1,000/day after $10 lifetime credits) |
+| Tinsel Alpha (`stealth/tinsel-alpha`) | No published daily limit (stealth preview) | small-edit only | Never picked for reasoning, architecture or planning; no published benchmarks, no named lab, no Zero Data Retention. $0 in/out during the stealth preview — no announced end date, no post-stealth pricing |
+
+Routing rules for the three:
+
+- **Gemini 3.8 Flash** ranks high on quality for Code/Reason/
+  architecture tasks (`architecture: true` on the task earns the
+  frontier role bonus). Its 20/day cap is a first-class routing
+  input: once the allowance is used up the router skips it, names the
+  cap in the cost reason ("its free tier allows 20 requests/day and
+  20 are already used (resets midnight Pacific)"), and falls back to
+  the next-best free model — Nemotron for bulk work.
+- **Nemotron 3 Ultra** is the volume workhorse (`bulk: true` earns
+  the workhorse role bonus): the pick when Gemini's cap is hit or
+  the task needs many calls. $0 on the NVIDIA free trial.
+- **Tinsel Alpha** is eligible ONLY for small-edit work: the role
+  gate (`score()` returns −Infinity without `smallEdit: true`, and
+  `route()`/`routeModel()` refuse it otherwise) means it can never
+  be the pick for Reason/architecture/planning tasks, and the reasons
+  say why ("Small fast model for this small edit — not a frontier
+  model.").
+
+## Free-tier limits & usage tracking — `usage.js`
+
+The allowance is real in the demo, not a label. `usage.js` is zero
+dependencies, browser ESM + Node, storage injected (localStorage in
+the app, a plain memory object in tests):
+
+```js
+import { createUsageStore, getUsageMap, recordUse, resetUsage, usageRows } from './usage.js';
+
+const store = createUsageStore(localStorage); // or createUsageStore(null) for memory
+// Route with the live allowance — route() stays pure: it takes the
+// counts as opts.usage, a plain { modelId: used } map, and never
+// touches storage itself.
+const r = route(task, { usage: getUsageMap(store) });
+// r.skippedCaps -> [{ model, label, cap, used, reset }] when a model
+//   was skipped for an exhausted allowance; the cost reason names it.
+// After a completed run, record one use of the model that ran it
+// (simulated runs count — the demo's allowance IS the demo):
+recordUse(store, r.model);
+usageRows(store); // [{ id, label, used, limit, remaining, reset, limitText, caveats }]
+resetUsage(store); // the demo Reset button — clears local counters only
+```
+
+The contract:
+
+- One counter per model per provider-day. The "day" follows the
+  model's own reset rule from its `freeLimits`: `midnight-pacific`
+  (Gemini — the per-project day ends at midnight Pacific, so
+  `dayKeyFor` uses the date in `America/Los_Angeles`) or `daily`
+  (UTC day). A model with no `rpd` cap (Tinsel) is never counted.
+- `route()` skips a model whose `rpd` allowance is used up and
+  reports the skip in `skippedCaps` + the cost reason; the fallback
+  chain never lists the exhausted model. `routeModel()` refuses a
+  forced model whose allowance is used up (returns null) — the
+  caller clears the override and falls back to `route()`, which
+  names the cap.
+- Reset clears the local demo counters only. The provider's real
+  allowance is untouched — the demo cannot spend (or un-spend)
+  anything real.
+- `freeLimitText(model)` (router.js) renders the plain-words limit
+  ("20 requests/day · 5/min · 250K tokens/min · resets midnight
+  Pacific") for the UI; `usageRows()` is the per-model row the demo
+  table renders (label, used/limit/remaining, reset, caveats).
 
 ## Workflows — `orchestrate.js`
 
@@ -331,12 +418,15 @@ const log = await runWorkflow(getTemplate('research-brief'), { input: topic, sim
 //   The untaken step is logged as 'skipped', never silently dropped.
 ```
 
-## Prices the router uses (verified Dec 4, 2026)
+## Prices the router uses (verified Dec 4, 2026; Gemini 3.8 Flash, Nemotron 3 Ultra and Tinsel Alpha verified Dec 5, 2026)
 
 | Model | Price |
 |---|---|
 | Gemini 2.5 Flash-Lite | $0.10 in / $0.40 out per 1M tokens |
 | Groq gpt-oss-120b | $0.15 / $0.60 per 1M tokens |
+| Gemini 3.8 Flash | $0.75 / $3.75 per 1M tokens thru Dec 31, 2026 — $1.50 / $7.50 from Jan 1, 2027 |
+| Nemotron 3 Ultra | $0 (NVIDIA free trial) |
+| Tinsel Alpha | $0 in/out (stealth preview) |
 | OpenRouter free models | $0 |
 | Mistral free tier | $0 |
 | FLUX.1 schnell | $0.003 / image |

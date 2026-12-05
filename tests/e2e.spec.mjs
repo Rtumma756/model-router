@@ -195,7 +195,7 @@ try {
     && (await page.locator('#btn-keys').getAttribute('aria-label')) === 'API keys');
   await page.click('#btn-keys');
   await page.waitForTimeout(300);
-  check('keys sheet opens with per-provider fields', (await page.locator('#key-fields .key-row').count()) === 5);
+  check('keys sheet opens with per-provider fields', (await page.locator('#key-fields .key-row').count()) === 6);
   check('keys sheet notes browser-only storage', (await page.locator('#keys-sheet').textContent()).includes('stored only in this browser'));
   await page.click('#btn-close-keys');
   await page.waitForTimeout(200);
@@ -363,8 +363,96 @@ try {
   await page.waitForTimeout(400);
   check('3-step flow still routes Translate → Groq after workflows', (await page.locator('#route-model').textContent()).includes('gpt-oss-120b'));
 
+  // ---- Free-tier limits + specialist roles (Dec 5) ----
+  // The usage table on Step 2 lists the three new models with their
+  // limits and caveats; "+1 use" drives a cap to its edge in the demo.
+  const usageText = await page.locator('#usage-table').textContent();
+  check('usage table lists the three new models with limits + caveats',
+    usageText.includes('Gemini 3.8 Flash') && usageText.includes('20 requests/day')
+    && usageText.includes('Nemotron 3 Ultra') && usageText.includes('10,000 requests/day')
+    && usageText.includes('Tinsel Alpha') && usageText.includes('No published daily limit')
+    && usageText.includes('evaluation-only') && usageText.includes('no Zero Data Retention')
+    && usageText.includes('20 of 20 left today'), usageText.slice(0, 400));
+  check('price table lists the three new models',
+    (await page.locator('#price-table').textContent()).includes('Gemini 3.8 Flash')
+    && (await page.locator('#price-table').textContent()).includes('Nemotron 3 Ultra')
+    && (await page.locator('#price-table').textContent()).includes('Tinsel Alpha'));
+  // Architecture / deep reasoning routes to Gemini 3.8 Flash.
+  await page.click('.step-dot[data-step="1"]');
+  await page.click('#type-row [data-type="reason"]');
+  await page.fill('#f-prompt', 'Design the system architecture for a multi-tenant billing service.');
+  await page.check('#f-architecture');
+  await page.check('#f-bulk'); // bulk too: Nemotron is the workhorse the cap falls back to
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(400);
+  check('architecture reason routes to Gemini 3.8 Flash', (await page.locator('#route-model').textContent()).includes('Gemini 3.8 Flash'));
+  check('architecture cost reason admits the frontier pick costs more', (await page.locator('#route-reasons').textContent()).includes('outranks price'));
+  // Drive Gemini's 20/day allowance to its edge with +1 use, then the
+  // route must skip it, name the cap, and fall to Nemotron.
+  await page.evaluate(() => {
+    for (let i = 0; i < 20; i++) document.querySelector('[data-add-use="gemini-3.8-flash"]').click();
+  });
+  await page.waitForTimeout(400);
+  check('exhausted Gemini allowance reroutes to Nemotron', (await page.locator('#route-model').textContent()).includes('Nemotron 3 Ultra'));
+  check('exhausted-cap reason names the 20/day cap + midnight Pacific reset',
+    (await page.locator('#route-reasons').textContent()).includes('20 requests/day')
+    && (await page.locator('#route-reasons').textContent()).includes('midnight Pacific'));
+  check('exhausted-cap chain excludes Gemini', !(await page.locator('#route-chain').textContent()).includes('Gemini 3.8 Flash'));
+  check('usage table shows 0 left for Gemini at the cap', (await page.locator('#usage-table').textContent()).includes('0 left today'));
+  // Reset restores the allowance — Gemini is the pick again.
+  await page.click('#btn-reset-usage');
+  await page.waitForTimeout(400);
+  check('reset demo usage restores Gemini as the architecture pick', (await page.locator('#route-model').textContent()).includes('Gemini 3.8 Flash'));
+  check('reset demo usage restores 20 left', (await page.locator('#usage-table').textContent()).includes('20 of 20 left today'));
+  // Small-edit code routes to Tinsel (architecture off first — a
+  // frontier pick would outrank the small model otherwise).
+  await page.click('.step-dot[data-step="1"]');
+  await page.click('#type-row [data-type="code"]');
+  await page.uncheck('#f-architecture');
+  await page.uncheck('#f-bulk');
+  await page.fill('#f-prompt', 'Fix the off-by-one error in the loop.');
+  await page.check('#f-small-edit');
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(400);
+  check('small-edit code routes to Tinsel Alpha', (await page.locator('#route-model').textContent()).includes('Tinsel Alpha'));
+  // A reason task never picks Tinsel, even with the small-edit flag on
+  // (switching to Reason clears the flag — planning is not a small edit).
+  await page.click('.step-dot[data-step="1"]');
+  await page.click('#type-row [data-type="reason"]');
+  await page.fill('#f-prompt', 'Plan the migration to the new billing system.');
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(400);
+  check('planning never picks Tinsel', !(await page.locator('#route-model').textContent()).includes('Tinsel')
+    && !(await page.locator('#route-chain').textContent()).includes('Tinsel'));
+  // Bulk code routes to the Nemotron workhorse.
+  await page.click('.step-dot[data-step="1"]');
+  await page.click('#type-row [data-type="code"]');
+  await page.fill('#f-prompt', 'Refactor this module into smaller functions.');
+  await page.check('#f-bulk');
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(400);
+  check('bulk code routes to Nemotron 3 Ultra', (await page.locator('#route-model').textContent()).includes('Nemotron 3 Ultra'));
+  // Compare selects list the new models for code work.
+  await page.click('[data-goto="3"]');
+  await page.waitForTimeout(400);
+  const cmpOpts = await page.locator('#cmp-a option').allTextContents();
+  check('compare lists the three new models for code',
+    cmpOpts.some((t) => t.includes('Gemini 3.8 Flash')) && cmpOpts.some((t) => t.includes('Nemotron 3 Ultra')) && cmpOpts.some((t) => t.includes('Tinsel Alpha')),
+    cmpOpts.join(' | '));
+  check('no overflow at 390px on step 2 with the usage table', await page.evaluate(async () => {
+    await document.querySelector('.step-dot[data-step="2"]').click();
+    return document.documentElement.scrollWidth <= 390;
+  }));
+  // Back to the plain Translate route for the Scenarios section.
+  await page.click('.step-dot[data-step="1"]');
+  await page.click('#type-row [data-type="translate"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(400);
+  check('3-step flow still routes Translate → Groq after the limits checks', (await page.locator('#route-model').textContent()).includes('gpt-oss-120b'));
+
   // ---- Scenarios mode: the routing test battery (Dec 5) ----
-  // One tap runs all 36 scenarios, simulated only — and must NOT write
+  // One tap runs all 42 scenarios, simulated only — and must NOT write
   // jobs into the Jobs view (jobs were cleared above; they stay empty).
   check('four mode chips now: Single route · Workflows · Jobs · Scenarios', (await page.locator('.mode-switch .chip').count()) === 4);
   await page.click('#mode-scenarios');
@@ -378,10 +466,10 @@ try {
   await page.waitForFunction(
     () => (document.querySelector('#scenarios-status')?.textContent || '').includes('passed'),
     { timeout: 30000 });
-  check('scenarios run completes: 36/36 passed', (await page.locator('#scenarios-summary').textContent()).includes('36/36 passed'));
-  check('scenarios table lists all 36 scenarios', (await page.locator('#scenarios-results .wf-step').count()) === 36);
+  check('scenarios run completes: 42/42 passed', (await page.locator('#scenarios-summary').textContent()).includes('42/42 passed'));
+  check('scenarios table lists all 42 scenarios', (await page.locator('#scenarios-results .wf-step').count()) === 42);
   check('scenarios table shows no failures', (await page.locator('#scenarios-results .scen-badge-fail').count()) === 0
-    && (await page.locator('#scenarios-results .scen-badge-pass').count()) === 36);
+    && (await page.locator('#scenarios-results .scen-badge-pass').count()) === 42);
   const scenText = await page.locator('#scenarios-results').textContent();
   check('down-provider scenario D02 reroutes Groq-down to Gemini in the UI',
     scenText.includes('D02') && scenText.includes('gemini-2.5-flash-lite'));
@@ -389,6 +477,9 @@ try {
     scenText.includes('F01') && scenText.includes('gemini-2.5-flash-lite'));
   check('paid scenario M02 shows the opted-in paid pick in the UI',
     scenText.includes('M02') && scenText.includes('gpt-5'));
+  check('limits scenarios L02/L05 show the cap reroute and the Tinsel pick in the UI',
+    scenText.includes('L02') && scenText.includes('nvidia/nemotron-3-ultra-550b-a55b')
+    && scenText.includes('L05') && scenText.includes('stealth/tinsel-alpha'));
   await page.click('#mode-jobs');
   await page.waitForTimeout(300);
   check('running scenarios wrote no jobs into the Jobs view', (await page.locator('#jobs-list .job-row').count()) === 0);

@@ -1,9 +1,10 @@
 /* Model Router demo app — 3-step UI over router.js.
    Keys: BYOK only, localStorage, never sent anywhere except the provider
    the user chose. No key is needed to see a route. */
-import { route, routeModel, MODELS, getModel, estimateCost, estimateLatency, swipeDirection } from './router.js?v=__BUILD_SHA__';
+import { route, routeModel, MODELS, getModel, estimateCost, estimateLatency, freeLimitText, swipeDirection } from './router.js?v=__BUILD_SHA__';
 import { WORKFLOW_TEMPLATES, getTemplate, buildCustomChain, previewWorkflow, runWorkflow, runTask, exportLogJSON } from './orchestrate.js?v=__BUILD_SHA__';
 import { addJob, readJobs, clearJobs, jobTotals, migrateLegacyHistory } from './jobs.js?v=__BUILD_SHA__';
+import { createUsageStore, getUsageMap, recordUse, resetUsage, usageRows } from './usage.js?v=__BUILD_SHA__';
 import { runScenarios, SCENARIOS } from './scenarios.js?v=__BUILD_SHA__';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -27,6 +28,7 @@ const KEY_PROVIDERS = [
   { id: 'groq', label: 'Groq', hint: 'Groq console key' },
   { id: 'openrouter', label: 'OpenRouter', hint: 'OpenRouter key' },
   { id: 'mistral', label: 'Mistral', hint: 'Mistral key' },
+  { id: 'nvidia', label: 'NVIDIA (build.nvidia.com)', hint: 'NVIDIA API key' },
   { id: 'google-tts', label: 'Google Cloud TTS', hint: 'Google Cloud key (same as Gemini)' },
 ];
 
@@ -39,12 +41,19 @@ const state = {
   voiceNeed: 'stt',
   prefer: 'best',
   allowPaid: false,
+  architecture: false, // task shape: deep reasoning — frontier model
+  bulk: false, // task shape: many calls — high-volume workhorse
+  smallEdit: false, // task shape: small repetitive edit — small fast model
   health: {}, // provider -> 'up'|'down'|'unknown'
   healthCheckedAt: null,
   current: null, // last route() result
   override: null, // model id chosen by the user
   step: 1,
 };
+// Free-tier demo usage: browser-side per-model per-day counters
+// (usage.js). A completed run records one use of the model that ran
+// it; route() reads the map and skips an exhausted allowance.
+const usageStore = createUsageStore(localStorage);
 let mode = 'route'; // 'route' = 3-step single route, 'workflows' = orchestration
 
 // ---------- storage helpers ----------
@@ -168,15 +177,32 @@ $$('[data-goto]').forEach((b) => b.addEventListener('click', () => gotoStep(Numb
 $$('.step-dot').forEach((b) => b.addEventListener('click', () => gotoStep(Number(b.dataset.step))));
 
 // ---------- step 1 ----------
+// Task-shape toggles: only the shapes that make sense for the task
+// type are offered — architecture for code/reason, bulk for
+// chat/code/reason, small edit for code only. The router ignores a
+// shape flag on a task it cannot apply to, so a stale flag can never
+// leak into another task type's route.
+function renderShapeRows() {
+  $('#shape-architecture-row').classList.toggle('hidden', !['code', 'reason'].includes(state.type));
+  $('#shape-bulk-row').classList.toggle('hidden', !['chat', 'code', 'reason'].includes(state.type));
+  $('#shape-smalledit-row').classList.toggle('hidden', state.type !== 'code');
+  if (!['code', 'reason'].includes(state.type)) { state.architecture = false; $('#f-architecture').checked = false; }
+  if (!['chat', 'code', 'reason'].includes(state.type)) { state.bulk = false; $('#f-bulk').checked = false; }
+  if (state.type !== 'code') { state.smallEdit = false; $('#f-small-edit').checked = false; }
+}
 $$('#type-row .chip').forEach((c) => c.addEventListener('click', () => {
   $$('#type-row .chip').forEach((x) => x.classList.remove('selected'));
   c.classList.add('selected');
   state.type = c.dataset.type;
   $('#lang-row').classList.toggle('hidden', state.type !== 'translate');
   $('#voice-row').classList.toggle('hidden', state.type !== 'voice');
+  renderShapeRows();
   if (state.type === 'image' && !$('#f-prompt').value.trim()) $('#f-prompt').value = 'A cozy coffee shop at sunrise, warm light, photorealistic.';
   if (state.type === 'code' && !$('#f-prompt').value.trim()) $('#f-prompt').value = 'Write a function that reverses a string in Python.';
 }));
+$('#f-architecture').addEventListener('change', (e) => { state.architecture = e.target.checked; if (state.step === 2) renderRoute(); });
+$('#f-bulk').addEventListener('change', (e) => { state.bulk = e.target.checked; if (state.step === 2) renderRoute(); });
+$('#f-small-edit').addEventListener('change', (e) => { state.smallEdit = e.target.checked; if (state.step === 2) renderRoute(); });
 $$('#prefer-row .chip').forEach((c) => c.addEventListener('click', () => {
   $$('#prefer-row .chip').forEach((x) => x.classList.remove('selected'));
   c.classList.add('selected');
@@ -196,17 +222,23 @@ $('#btn-sample').addEventListener('click', () => { $('#sample-text').classList.r
 
 // ---------- step 2: route ----------
 function currentTask() {
-  return {
+  const task = {
     type: state.type,
     prompt: $('#f-prompt').value.trim(),
     targetLanguage: state.type === 'translate' ? $('#f-lang').value : undefined,
     needs: state.type === 'voice' ? state.voiceNeed : undefined,
   };
+  // Task-shape flags ride only when set — a plain task routes exactly
+  // as before, with no specialist bonus in play.
+  if (state.architecture) task.architecture = true;
+  if (state.bulk) task.bulk = true;
+  if (state.smallEdit) task.smallEdit = true;
+  return task;
 }
 
 function computeRoute() {
   const task = currentTask();
-  const opts = { allowPaid: state.allowPaid, health: state.health, prefer: state.prefer };
+  const opts = { allowPaid: state.allowPaid, health: state.health, prefer: state.prefer, usage: getUsageMap(usageStore) };
   if (state.override) {
     // routeModel() re-derives ALL FOUR reasons from the forced pick, so
     // the uptime/cost/quality/type lines name the model actually picked,
@@ -256,6 +288,9 @@ function renderPriceTable() {
   const rows = [
     ['Gemini 2.5 Flash-Lite', '$0.10 in / $0.40 out per 1M tokens'],
     ['Groq gpt-oss-120b', '$0.15 / $0.60 per 1M tokens'],
+    ['Gemini 3.8 Flash', '$0.75 / $3.75 per 1M tokens thru Dec 31, 2026 — $1.50 / $7.50 from Jan 1, 2027'],
+    ['Nemotron 3 Ultra', '$0 — NVIDIA free trial (10,000 requests/day)'],
+    ['Tinsel Alpha', '$0 in/out — stealth preview, no announced end date'],
     ['OpenRouter free models', '$0 per token'],
     ['Mistral free tier', '$0 in free allowance'],
     ['FLUX.1 schnell', '$0.003 / image (bulk / free default)'],
@@ -266,8 +301,35 @@ function renderPriceTable() {
     ['Groq Orpheus (TTS)', '$22 / 1M chars'],
   ];
   $('#price-table').innerHTML = rows.map(([a, b]) => `<div class="prow"><span>${a}</span><span>${b}</span></div>`).join('')
-    + '<p class="muted small">Prices verified Dec 4, 2026. Paid models (GPT-5, Claude, Gemini Pro, GPT Image 1, ElevenLabs) are opt-in only and never route by default.</p>';
+    + '<p class="muted small">Prices verified Dec 4, 2026; Gemini 3.8 Flash, Nemotron 3 Ultra and Tinsel Alpha verified Dec 5, 2026. Paid models (GPT-5, Claude, Gemini Pro, GPT Image 1, ElevenLabs) are opt-in only and never route by default.</p>';
+  renderUsageTable();
 }
+
+// Free-tier limits + demo usage, one row per model that carries
+// freeLimits. Remaining allowance is live (it moves when runs are
+// recorded); "+1 use" lets you drive a cap to its edge in the demo
+// without running 20 real calls, and Reset clears the demo counters.
+function renderUsageTable() {
+  const rows = usageRows(usageStore);
+  $('#usage-table').innerHTML = rows.map((r) => {
+    const remaining = r.limit == null
+      ? 'no published daily limit'
+      : r.remaining > 0 ? `${r.remaining.toLocaleString()} of ${r.limit.toLocaleString()} left today` : `0 left today — cap reached (resets ${r.reset})`;
+    const caveats = r.caveats.length ? `<br><span class="muted small">${r.caveats.map(esc).join('<br>')}</span>` : '';
+    const add = r.limit == null ? '' : `<button class="btn mini" data-add-use="${esc(r.id)}" title="Simulate one more use of this model">+1 use</button>`;
+    return `<div class="prow usage-row"><span><b>${esc(r.label)}</b><br><span class="muted small">${esc(r.limitText || '')}</span>${caveats}</span><span>${remaining} ${add}</span></div>`;
+  }).join('');
+  $$('#usage-table [data-add-use]').forEach((b) => b.addEventListener('click', () => {
+    recordUse(usageStore, b.dataset.addUse);
+    renderUsageTable();
+    if (state.step === 2) renderRoute();
+  }));
+}
+$('#btn-reset-usage').addEventListener('click', () => {
+  resetUsage(usageStore);
+  renderUsageTable();
+  if (state.step === 2) renderRoute();
+});
 
 // ---------- step 3: run ----------
 function renderRun() {
@@ -332,12 +394,19 @@ function resetToInitial() {
   state.voiceNeed = 'stt';
   state.prefer = 'best';
   state.allowPaid = false;
+  state.architecture = false;
+  state.bulk = false;
+  state.smallEdit = false;
   state.override = null;
   state.current = null;
   $('#f-prompt').value = INITIAL_PROMPT;
   $('#f-lang').value = 'Spanish';
   $('#f-voice-need').value = 'stt';
   $('#f-allow-paid').checked = false;
+  $('#f-architecture').checked = false;
+  $('#f-bulk').checked = false;
+  $('#f-small-edit').checked = false;
+  renderShapeRows();
   $$('#type-row .chip').forEach((x) => x.classList.toggle('selected', x.dataset.type === 'translate'));
   $$('#prefer-row .chip').forEach((x) => x.classList.toggle('selected', x.dataset.prefer === 'best'));
   $('#lang-row').classList.remove('hidden');
@@ -365,11 +434,12 @@ async function callModel(model, task, key) {
     if (!text) throw new Error('Gemini returned no text');
     return { kind: 'text', text };
   }
-  // OpenAI-compatible: Groq, OpenRouter, Mistral
+  // OpenAI-compatible: Groq, OpenRouter, Mistral, NVIDIA
   const urls = {
     groq: 'https://api.groq.com/openai/v1/chat/completions',
     openrouter: 'https://openrouter.ai/api/v1/chat/completions',
     mistral: 'https://api.mistral.ai/v1/chat/completions',
+    nvidia: 'https://integrate.api.nvidia.com/v1/chat/completions',
   };
   const url = urls[model.provider];
   if (!url) throw new Error(`${model.provider} has no direct browser call wired yet`);
@@ -441,7 +511,7 @@ function singleRunOpts() {
   // shows, including the user's override pick.
   const r = computeRoute();
   state.current = r;
-  return { health: state.health, allowPaid: state.allowPaid, prefer: state.prefer, routeOverride: r };
+  return { health: state.health, allowPaid: state.allowPaid, prefer: state.prefer, usage: getUsageMap(usageStore), routeOverride: r };
 }
 
 async function realSingleExecutor({ model, task }) {
@@ -464,6 +534,22 @@ async function simulatedSingleExecutor({ model, task }) {
   };
   await new Promise((res) => setTimeout(res, Math.min(1200, estimateLatency(model, task).ms)));
   return { kind: 'text', text: canned[task.type] || canned.chat };
+}
+
+// Demo usage accounting: a completed run records one use of the
+// model that ran it (each parallel leg counts separately). Simulated
+// runs count — the demo's allowance IS the demo, so a cap has to bite
+// in the demo too. Reopening a stored job records nothing (record
+// stays false there). The usage table re-renders so the remaining
+// allowance moves live.
+function recordRunUsage(log) {
+  for (const s of log.steps || []) {
+    if (s.status === 'completed' && s.model) recordUse(usageStore, s.model);
+    for (const leg of s.legs || []) {
+      if (leg.status === 'completed' && leg.model) recordUse(usageStore, leg.model);
+    }
+  }
+  renderUsageTable();
 }
 
 // Render a single-call result from its run log (the same log shape a
@@ -495,7 +581,11 @@ function renderSingleResultFromLog(log, { record = true } = {}) {
     fEl.classList.add('hidden');
     $('#run-status').textContent = '';
   }
-  if (record) logJob(log);
+  if (record) {
+    logJob(log);
+    // A completed run uses the model that ran it — demo allowance.
+    if (log.status === 'completed') recordRunUsage(log);
+  }
 }
 
 async function runSingleReal() {
@@ -541,7 +631,9 @@ $('#btn-compare').addEventListener('click', async () => {
   out.classList.add('two');
   const cell = (m) => {
     const c = estimateCost(m, task), l = estimateLatency(m, task);
-    return `<div class="cmp-cell"><b>${m.label}</b>Quality ${m.quality[state.type]}/5 for ${state.type} · ${c.note} · ~${l.ms}ms\n(Simulated comparison — add keys to run both for real.)</div>`;
+    const limit = freeLimitText(m);
+    const caveats = (m.caveats || []).map((x) => `<br>${esc(x)}`).join('');
+    return `<div class="cmp-cell"><b>${m.label}</b>Quality ${m.quality[state.type]}/5 for ${state.type} · ${c.note} · ~${l.ms}ms${limit ? `<br><span class="muted small">Free limit: ${esc(limit)}</span>` : ''}${caveats}\n(Simulated comparison — add keys to run both for real.)</div>`;
   };
   out.innerHTML = cell(a) + cell(b);
 });
@@ -611,6 +703,7 @@ function workflowOpts() {
   return {
     input: $('#wf-input').value.trim() || undefined,
     health: state.health, allowPaid: state.allowPaid, prefer: state.prefer,
+    usage: getUsageMap(usageStore),
     targetLanguage: $('#wf-lang').value,
   };
 }
@@ -699,6 +792,7 @@ async function runWorkflowUI(real) {
   $('#wf-totals').classList.add('hidden');
   const log = await runWorkflow(def, {
     input, health: state.health, allowPaid: state.allowPaid, prefer: state.prefer,
+    usage: getUsageMap(usageStore),
     targetLanguage: $('#wf-lang').value, simulate: !real,
     executor: real ? workflowRealExecutor : undefined,
     onStep: (rec) => { $('#wf-status').textContent = `${real ? 'Running for real' : 'Running (simulated)'} — ${rec.label}: ${rec.status}…`; },
@@ -706,6 +800,7 @@ async function runWorkflowUI(real) {
   wfState.running = false;
   wfState.lastLog = log;
   logJob(log); // every workflow run is a job in the shared record, same as a single call
+  if (log.status === 'completed') recordRunUsage(log);
   renderWorkflowResults(log);
   $('#wf-status').textContent = log.status === 'completed'
     ? `${real ? 'Done — real run' : 'Done — simulated run'}: ${log.totals.stepsRun} steps, $${log.totals.costUsd.toFixed(5)}, ${log.totals.latencyMs}ms.`
@@ -912,5 +1007,6 @@ try {
 checkVersion();
 refreshHealth();
 renderHistory();
+renderShapeRows();
 renderWorkflowTemplates();
 renderCustomSteps();

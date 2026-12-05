@@ -87,6 +87,11 @@
           <button class="chip" data-prefer="fastest">Fastest</button>
         </div>
       </div>
+      <div id="shape-row" class="shape-row">
+        <label class="toggle hidden" id="shape-architecture-row"><input type="checkbox" id="f-architecture"> Architecture / deep reasoning <span class="muted small">— top-tier frontier model</span></label>
+        <label class="toggle hidden" id="shape-bulk-row"><input type="checkbox" id="f-bulk"> Bulk — many calls <span class="muted small">— high-volume workhorse</span></label>
+        <label class="toggle hidden" id="shape-smalledit-row"><input type="checkbox" id="f-small-edit"> Small edit <span class="muted small">— quick fix, small fast model</span></label>
+      </div>
       <label class="toggle"><input type="checkbox" id="f-allow-paid"> Include paid models <span class="badge-paid">paid — opt-in</span></label>
       <p class="muted small">Default: free tiers only. Paid models never route unless you opt in here.</p>
       <div class="sample-strip">
@@ -118,8 +123,12 @@
       </div>
       <h3>Alternates — tap to override</h3>
       <div id="alternates" class="alt-list"></div>
-      <h3>Prices the router used <span class="muted small">(verified Dec 4, 2026)</span></h3>
+      <h3>Prices the router used <span class="muted small">(verified Dec 4, 2026; Gemini 3.8 Flash, Nemotron 3 Ultra and Tinsel Alpha verified Dec 5, 2026)</span></h3>
       <div id="price-table" class="price-table"></div>
+      <h3>Free-tier limits — demo usage</h3>
+      <p class="muted small">Simulated runs count toward the demo allowance, so you can see a cap bite — the router then skips that model and names the cap. Nothing is spent; reset any time.</p>
+      <div id="usage-table" class="price-table"></div>
+      <div class="run-actions"><button id="btn-reset-usage" class="btn ghost">Reset demo usage</button></div>
       <div class="nav-row"><button class="btn ghost" data-goto="1">← Back</button><button class="btn primary" data-goto="3">Next: run it →</button></div>
     </section>
 
@@ -233,7 +242,7 @@
     <div class="step-hero" data-bg-scen>
       <div class="anim-ring" aria-hidden="true"></div>
       <h2>Scenarios</h2>
-      <p>36 controlled routing questions — every task type, every preference, providers down, fallbacks, caps, paid, overrides, edges and workflows.</p>
+      <p>42 controlled routing questions — every task type, every preference, providers down, fallbacks, caps, paid, overrides, edges, free-tier limits, and workflows.</p>
     </div>
     <div class="run-actions">
       <button id="btn-scenarios-run" class="btn primary">Run all scenarios</button>

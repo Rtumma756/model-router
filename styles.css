@@ -97,12 +97,26 @@ textarea { resize: vertical; min-height: 76px; }
 #receipt-details summary { cursor: pointer; color: var(--accent); }
 #receipt-details pre { white-space: pre-wrap; word-break: break-word; font-family: inherit; color: var(--muted); margin: 8px 0 0; }
 .alt-list { display: grid; gap: 8px; }
-.alt { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+.alt { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 14px; flex-wrap: wrap; }
 .alt.current { border-color: var(--accent); }
-.alt .alt-cost { color: var(--muted); font-size: 13px; white-space: nowrap; }
+/* The label span must be allowed to shrink below its longest word:
+   the new catalogue notes carry long tokens (e.g. the Nemotron
+   OpenRouter id) and a flex item's min-content would otherwise
+   stretch the whole alternates grid past 390px and push the "Use
+   this" button off-screen (Dec 5). */
+.alt > span:first-child { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.alt .alt-cost { color: var(--muted); font-size: 13px; }
 .price-table { font-size: 13px; display: grid; gap: 4px; }
 .price-table .prow { display: flex; justify-content: space-between; gap: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; }
 .price-table .prow span:last-child { color: var(--muted); text-align: right; }
+/* Free-tier usage rows: the first cell carries the label + limit +
+   caveats (taller), the second the remaining allowance + the +1 use
+   button — wrap instead of overflowing at 390px. */
+.price-table .usage-row { align-items: flex-start; flex-wrap: wrap; }
+.price-table .usage-row .btn { margin-left: 6px; white-space: nowrap; }
+/* Task-shape toggles (Step 1): a compact stack under Prefer. */
+.shape-row { display: flex; flex-direction: column; }
+.shape-row .toggle { margin: 8px 0 0; font-size: 14px; }
 
 .run-actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
 .result { background: var(--surface2); border-radius: 10px; padding: 12px; margin-top: 10px; white-space: pre-wrap; word-break: break-word; font-size: 14px; }

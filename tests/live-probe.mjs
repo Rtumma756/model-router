@@ -90,7 +90,7 @@ try {
     && (await page.locator('#btn-keys').getAttribute('aria-label')) === 'API keys');
   await page.click('#btn-keys');
   await page.waitForTimeout(300);
-  check('keys sheet live with 5 provider fields', (await page.locator('#key-fields .key-row').count()) === 5);
+  check('keys sheet live with 6 provider fields', (await page.locator('#key-fields .key-row').count()) === 6);
   await page.click('#btn-close-keys');
   // Start over live: restores the fresh-load state (v1 bug: task type and
   // prompt stayed as the user left them).
@@ -263,7 +263,7 @@ try {
   } catch { /* timed out — the probe hung */ }
   check('stalled health probe fails fast (unreachable text within ~12s, not a hang)', unreachableInTime);
   await ctxSlow.close();
-  // Dec 5 scenarios battery: the Scenarios mode runs all 36 scenarios
+  // Dec 5 scenarios battery: the Scenarios mode runs all 42 scenarios
   // green on production, including the deliberately-down provider case
   // (D02: Groq down reroutes translate to Gemini) — all simulated, no
   // keys, and it must not write jobs into the Jobs view.
@@ -282,8 +282,8 @@ try {
     scenDone = true;
   } catch { /* timed out — the battery did not finish */ }
   check('scenarios battery finishes live', scenDone);
-  check('scenarios battery is 36/36 passed live', (await page.locator('#scenarios-summary').textContent()).includes('36/36 passed'));
-  check('scenarios table lists 36 rows live, none failed', (await page.locator('#scenarios-results .wf-step').count()) === 36
+  check('scenarios battery is 42/42 passed live', (await page.locator('#scenarios-summary').textContent()).includes('42/42 passed'));
+  check('scenarios table lists 42 rows live, none failed', (await page.locator('#scenarios-results .wf-step').count()) === 42
     && (await page.locator('#scenarios-results .scen-badge-fail').count()) === 0);
   const scenLive = await page.locator('#scenarios-results').textContent();
   check('down-provider scenario D02 reroutes Groq-down to Gemini live', scenLive.includes('D02') && scenLive.includes('gemini-2.5-flash-lite'));
@@ -302,6 +302,74 @@ try {
     await page.waitForTimeout(500);
     return (await page.locator('#route-model').textContent()).includes('gpt-oss-120b');
   })());
+  // ---- Dec 5 new models: free-tier limits wired into routing, live ----
+  // On Step 2 with Translate: the usage table lists the three new
+  // models with their limits and caveats.
+  const usageLive = await page.locator('#usage-table').textContent();
+  check('usage table live lists the three new models with limits + caveats',
+    usageLive.includes('Gemini 3.8 Flash') && usageLive.includes('20 requests/day')
+    && usageLive.includes('Nemotron 3 Ultra') && usageLive.includes('10,000 requests/day')
+    && usageLive.includes('Tinsel Alpha') && usageLive.includes('No published daily limit')
+    && usageLive.includes('evaluation-only') && usageLive.includes('no Zero Data Retention')
+    && usageLive.includes('20 of 20 left today'), usageLive.slice(0, 300));
+  check('price table live lists the three new models',
+    (await page.locator('#price-table').textContent()).includes('Gemini 3.8 Flash')
+    && (await page.locator('#price-table').textContent()).includes('Nemotron 3 Ultra')
+    && (await page.locator('#price-table').textContent()).includes('Tinsel Alpha'));
+  // Architecture + bulk reason routes to Gemini 3.8 Flash.
+  await page.click('.step-dot[data-step="1"]');
+  await page.click('#type-row [data-type="reason"]');
+  await page.fill('#f-prompt', 'Design the system architecture for a multi-tenant billing service.');
+  await page.check('#f-architecture');
+  await page.check('#f-bulk');
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(500);
+  check('architecture reason live routes to Gemini 3.8 Flash', (await page.locator('#route-model').textContent()).includes('Gemini 3.8 Flash'));
+  // Drive Gemini's 20/day allowance to its edge with +1 use: the route
+  // must skip it, name the cap, and fall to Nemotron.
+  await page.evaluate(() => {
+    for (let i = 0; i < 20; i++) document.querySelector('[data-add-use="gemini-3.8-flash"]').click();
+  });
+  await page.waitForTimeout(400);
+  check('exhausted Gemini allowance live reroutes to Nemotron', (await page.locator('#route-model').textContent()).includes('Nemotron 3 Ultra'));
+  check('exhausted-cap reason live names the 20/day cap + midnight Pacific reset',
+    (await page.locator('#route-reasons').textContent()).includes('20 requests/day')
+    && (await page.locator('#route-reasons').textContent()).includes('midnight Pacific'));
+  check('exhausted-cap chain live excludes Gemini', !(await page.locator('#route-chain').textContent()).includes('Gemini 3.8 Flash'));
+  await page.click('#btn-reset-usage');
+  await page.waitForTimeout(400);
+  check('reset demo usage live restores Gemini as the architecture pick', (await page.locator('#route-model').textContent()).includes('Gemini 3.8 Flash'));
+  // Small-edit code routes to Tinsel; a reason task never picks it.
+  await page.click('.step-dot[data-step="1"]');
+  await page.click('#type-row [data-type="code"]');
+  await page.uncheck('#f-architecture');
+  await page.uncheck('#f-bulk');
+  await page.fill('#f-prompt', 'Fix the off-by-one error in the loop.');
+  await page.check('#f-small-edit');
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(500);
+  check('small-edit code live routes to Tinsel Alpha', (await page.locator('#route-model').textContent()).includes('Tinsel Alpha'));
+  await page.click('.step-dot[data-step="1"]');
+  await page.click('#type-row [data-type="reason"]');
+  await page.fill('#f-prompt', 'Plan the migration to the new billing system.');
+  await page.click('[data-goto="2"]');
+  await page.waitForTimeout(500);
+  check('planning live never picks Tinsel', !(await page.locator('#route-model').textContent()).includes('Tinsel')
+    && !(await page.locator('#route-chain').textContent()).includes('Tinsel'));
+  check('no overflow live at 390px on step 2 with the usage table', await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+  // Leave the demo clean: usage counters reset (nothing was spent —
+  // the probe profile is disposable, but the reset path is the proof)
+  // and no jobs left from the probe's own runs.
+  await page.click('#btn-reset-usage');
+  await page.waitForTimeout(300);
+  check('demo left clean live: usage reset to 20 left', (await page.locator('#usage-table').textContent()).includes('20 of 20 left today'));
+  await page.click('#mode-jobs');
+  await page.waitForTimeout(400);
+  await page.click('#btn-clear-jobs');
+  await page.waitForTimeout(300);
+  check('demo left clean live: jobs cleared', (await page.locator('#jobs-list .job-row').count()) === 0);
+  await page.click('#mode-route');
+  await page.waitForTimeout(300);
   // Desktop live.
   const desk = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await desk.goto(BASE + '/', { waitUntil: 'networkidle' });

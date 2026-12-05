@@ -26,6 +26,9 @@
      paid       — paid is opt-in only, and only wins on merit when allowed
      override   — a forced pick re-derives all four reasons; bad ones refuse
      edge       — empty prompt, very long prompt, unknown task type
+     limits     — free-tier allowances + specialist roles (Dec 5):
+                  Gemini cap exhausted → Nemotron takes over with the cap
+                  named; Tinsel only for small edits, never reasoning
      workflow   — per-step rerouting, parallel legs, branch paths, STT limit
 */
 
@@ -38,7 +41,7 @@ import { previewWorkflow, runWorkflow, runTask, getTemplate, buildCustomChain } 
    failing silently. Scenarios use the same wording, not a paraphrase. */
 export const STT_WORKFLOW_ERROR = 'Speech-to-text needs a live mic recording — run STT from Single route → Run instead.';
 
-export const SCENARIO_GROUPS = ['task', 'preference', 'down', 'fallback', 'cap', 'paid', 'override', 'edge', 'workflow'];
+export const SCENARIO_GROUPS = ['task', 'preference', 'down', 'fallback', 'cap', 'paid', 'override', 'edge', 'limits', 'workflow'];
 
 /**
  * validateTask(task) — plain validation before routing. The router
@@ -612,6 +615,117 @@ export const SCENARIOS = [
         'validation fails naming all seven valid task types',
         `ok = ${v.ok} · error = "${v.error || ''}"`,
         { model: null, chain: [], costUsd: null });
+    },
+  },
+
+  // ---- limits: free-tier allowances + specialist roles (Dec 5) ----
+  {
+    id: 'L01', group: 'limits', name: 'Architecture / deep reasoning routes to Gemini 3.8 Flash',
+    blurb: 'An architecture task asks for the top-tier frontier model — Gemini 3.8 Flash earns the role bonus and wins on quality.',
+    run: async () => {
+      const r = route(T('reason', 'Design the system architecture for a multi-tenant billing service.', { architecture: true }), {});
+      const problems = checkRoute(r, { model: 'gemini-3.8-flash' });
+      if (!/top-tier frontier/i.test(r.reasons.quality || '')) problems.push(`quality reason does not say why the frontier pick won: "${r.reasons.quality}"`);
+      if (!/outranks price/.test(r.reasons.cost || '')) problems.push(`cost reason does not admit the frontier pick costs more than the cheapest free model: "${r.reasons.cost}"`);
+      return res(SCENARIOS_BY_ID.L01, problems.length === 0,
+        'pick gemini-3.8-flash · quality reason names the frontier role · cost reason admits it costs more',
+        problems.length ? problems.join('; ') : `gemini-3.8-flash · "${r.reasons.quality}"`,
+        { model: r.model, chain: r.fallbackChain, costUsd: r.costEstimate.amount,
+          detail: `Cost reason: "${r.reasons.cost}"` });
+    },
+  },
+  {
+    id: 'L02', group: 'limits', name: 'Gemini cap exhausted: skipped with the cap named, Nemotron takes over',
+    blurb: 'All 20 of Gemini 3.8 Flash’s free requests today are used — the router skips it, names the 20/day cap in the reasons, and the Nemotron workhorse takes the bulk architecture job.',
+    run: async () => {
+      const task = T('reason', 'Design the system architecture for a multi-tenant billing service.', { architecture: true, bulk: true });
+      const r = route(task, { usage: { 'gemini-3.8-flash': 20 } });
+      const problems = checkRoute(r, { model: 'nvidia/nemotron-3-ultra-550b-a55b' });
+      if (!/Gemini 3\.8 Flash/.test(r.reasons.cost || '') || !/20 requests\/day/.test(r.reasons.cost || '')) {
+        problems.push(`cost reason does not name the exhausted cap: "${r.reasons.cost}"`);
+      }
+      if (!/already used/.test(r.reasons.cost || '')) problems.push('cost reason does not say the allowance is already used');
+      if (!/midnight Pacific/.test(r.reasons.cost || '')) problems.push('cost reason does not name the reset (midnight Pacific)');
+      if (r.fallbackChain.includes('gemini-3.8-flash')) problems.push('fallback chain still lists the exhausted Gemini model');
+      if (!r.skippedCaps?.some((c) => c.model === 'gemini-3.8-flash' && c.cap === 20 && c.used === 20)) {
+        problems.push('result does not report the skipped cap (skippedCaps)');
+      }
+      return res(SCENARIOS_BY_ID.L02, problems.length === 0,
+        'pick nvidia/nemotron-3-ultra-550b-a55b · cost reason names Gemini 3.8 Flash + the 20/day cap + midnight Pacific reset · chain has no exhausted model',
+        problems.length ? problems.join('; ') : `nemotron · "${r.reasons.cost}"`,
+        { model: r.model, chain: r.fallbackChain, costUsd: r.costEstimate.amount,
+          detail: `skippedCaps: ${JSON.stringify(r.skippedCaps)}` });
+    },
+  },
+  {
+    id: 'L03', group: 'limits', name: 'Bulk code / reasoning routes to the Nemotron workhorse',
+    blurb: 'A bulk job needs many calls — Nemotron’s 10,000/day free trial earns the role bonus and wins over Groq.',
+    run: async () => {
+      const code = route(T('code', 'Refactor this module into smaller functions.', { bulk: true }), {});
+      const reason = route(T('reason', 'Weigh the trade-offs of three designs.', { bulk: true }), {});
+      const problems = [];
+      for (const [name, r] of [['code', code], ['reason', reason]]) {
+        problems.push(...checkRoute(r, { model: 'nvidia/nemotron-3-ultra-550b-a55b' }).map((p) => `${name}: ${p}`));
+        if (!/workhorse/i.test(r.reasons.quality || '')) problems.push(`${name}: quality reason does not say why the workhorse won`);
+      }
+      return res(SCENARIOS_BY_ID.L03, problems.length === 0,
+        'bulk code = nemotron · bulk reason = nemotron · quality reasons name the workhorse role',
+        problems.length ? problems.join('; ') : `code = ${code.model} · reason = ${reason.model}`,
+        { model: code.model, chain: code.fallbackChain, costUsd: code.costEstimate.amount,
+          detail: `Nemotron free limit: ${getModel('nvidia/nemotron-3-ultra-550b-a55b').freeLimits.rpd.toLocaleString()} requests/day, $0.` });
+    },
+  },
+  {
+    id: 'L04', group: 'limits', name: 'Tinsel is never the pick for Reason or architecture',
+    blurb: 'Tinsel is a small-edit model only — a plain reason task and an architecture task both route elsewhere, and forcing it returns null.',
+    run: async () => {
+      const plain = route(T('reason', 'Why is the sky blue? Explain it simply.'), {});
+      const arch = route(T('reason', 'Design the system architecture.', { architecture: true }), {});
+      const forced = routeModel('stealth/tinsel-alpha', T('reason', 'Plan the migration.'), {});
+      const problems = [];
+      if (plain.model === 'stealth/tinsel-alpha') problems.push('plain reason routed to Tinsel');
+      if (plain.fallbackChain.includes('stealth/tinsel-alpha')) problems.push('plain-reason chain lists Tinsel');
+      if (arch.model !== 'gemini-3.8-flash') problems.push(`architecture reason is ${arch.model}, expected gemini-3.8-flash`);
+      if (arch.fallbackChain.includes('stealth/tinsel-alpha')) problems.push('architecture chain lists Tinsel');
+      if (forced !== null) problems.push('routeModel forced Tinsel onto a reason task instead of refusing');
+      return res(SCENARIOS_BY_ID.L04, problems.length === 0,
+        'plain reason = gpt-oss-120b · architecture = gemini-3.8-flash · neither chain lists Tinsel · forced Tinsel = null',
+        problems.length ? problems.join('; ') : `plain = ${plain.model} · arch = ${arch.model} · forced = ${forced}`,
+        { model: arch.model, chain: arch.fallbackChain, costUsd: arch.costEstimate.amount,
+          detail: 'Tinsel’s role gate (score −Infinity without smallEdit) keeps it out of every reasoning chain.' });
+    },
+  },
+  {
+    id: 'L05', group: 'limits', name: 'Small-edit code step routes to Tinsel',
+    blurb: 'A small, repetitive code fix asks for the small fast model — Tinsel earns the role bonus and wins.',
+    run: async () => {
+      const r = route(T('code', 'Fix the off-by-one error in the loop.', { smallEdit: true }), {});
+      const problems = checkRoute(r, { model: 'stealth/tinsel-alpha' });
+      if (!/small fast model/i.test(r.reasons.quality || '')) problems.push(`quality reason does not say why the small model won: "${r.reasons.quality}"`);
+      const forced = routeModel('stealth/tinsel-alpha', T('code', 'Fix the off-by-one error in the loop.', { smallEdit: true }), {});
+      if (forced?.model !== 'stealth/tinsel-alpha') problems.push('routeModel refused a valid small-edit override');
+      return res(SCENARIOS_BY_ID.L05, problems.length === 0,
+        'pick stealth/tinsel-alpha · quality reason names the small-model role · override accepts it',
+        problems.length ? problems.join('; ') : `stealth/tinsel-alpha · "${r.reasons.quality}"`,
+        { model: r.model, chain: r.fallbackChain, costUsd: r.costEstimate.amount,
+          detail: 'Tinsel: $0 in/out in the stealth preview, 1M context, tool calling + structured outputs.' });
+    },
+  },
+  {
+    id: 'L06', group: 'limits', name: 'Tinsel is excluded when the step is planning',
+    blurb: 'Planning is a reason task — even with the small-edit flag on, Tinsel (code-only) stays out and a real reasoner takes it.',
+    run: async () => {
+      const r = route(T('reason', 'Plan the migration to the new billing system.', { smallEdit: true }), {});
+      const problems = checkRoute(r, { model: 'gpt-oss-120b' });
+      if (r.fallbackChain.includes('stealth/tinsel-alpha')) problems.push('planning chain lists Tinsel');
+      if (routeModel('stealth/tinsel-alpha', T('reason', 'Plan the migration.'), {}) !== null) {
+        problems.push('routeModel forced Tinsel onto a planning task instead of refusing');
+      }
+      return res(SCENARIOS_BY_ID.L06, problems.length === 0,
+        'pick gpt-oss-120b · chain has no Tinsel · forced Tinsel = null',
+        problems.length ? problems.join('; ') : `gpt-oss-120b · chain ${chainText(r.fallbackChain)}`,
+        { model: r.model, chain: r.fallbackChain, costUsd: r.costEstimate.amount,
+          detail: 'Tinsel’s kinds are code-only and its role gate needs smallEdit on a code task — planning never qualifies.' });
     },
   },
 
