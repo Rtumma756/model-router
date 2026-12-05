@@ -173,11 +173,14 @@ untested live flow is unfinished work.
 - `node tests/smoke-live.mjs` — live production checks (homepage + assets
   200, `/api/health` answers with per-provider statuses, no real model
   calls burned).
-- `node tests/live-probe.mjs` — headless-Chromium UI probe against
+- `node tests/live-probe.mjs` — 51 headless-Chromium UI checks against
   production (needs `node tests/proxy-relay.mjs` running first for egress):
   3 steps, route with no key, override, compare, history, swipe, health,
   boot-chip agreement, voice-picker TTS routing, Workflows mode
-  (template previews, simulated runs, run-log export, custom chain).
+  (template previews, simulated runs, run-log export, custom chain;
+  empty custom-chain preview, template-switch result clearing,
+  preview token counts, whole-word simulated outputs, "API keys"
+  button label).
 - Deploy note: `scripts/deploy-vercel.mjs` uploads files over 32KB with
   `upload_file` (by sha) instead of inlining them — a single inlined
   `--arguments-json` trips the 128KB argv cap (`spawn E2BIG`). Files over
